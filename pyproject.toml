@@ -1,21 +1,25 @@
 [project]
 name = "chess-predictor"
 version = "0.1.0"
-description = "Add your description here"
+description = "Predice quién gana una partida de ajedrez viendo solo las primeras jugadas, con API FastAPI e IA generativa que explica la predicción"
 readme = "README.md"
 authors = [
-    { name = "Marta Casquero", email = "martacasquero@MacBook-Pro-de-Marta.local" }
+    { name = "Marta Casquero" }
 ]
 requires-python = ">=3.14"
 dependencies = [
     "chess>=1.11.2",
+    "fastapi>=0.165.1",
+    "httpx>=0.29.0",
     "huggingface-hub>=2.4.0",
     "joblib>=1.6.0",
     "pandas>=3.1.1",
+    "pydantic>=2.14.4",
     "python-dotenv>=1.2.4",
     "requests>=2.34.2",
     "scikit-learn>=1.9.1",
     "streamlit>=1.67.0",
+    "uvicorn>=0.55.0",
 ]
 
 [project.scripts]
@@ -29,3 +33,8 @@ build-backend = "uv_build"
 dev = [
     "pytest>=9.2.0",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]
+markers = ["integration: tests que entrenan un modelo"]
