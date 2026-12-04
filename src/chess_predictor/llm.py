@@ -17,7 +17,7 @@ def build_prompt(moves, n, prob_blancas):
 
 class MockClient:
     #IA de mentira: no se conecta a nada y siempre responde lo mismo
-
+    nombre = "mock"
     def generate(self, prompt):
         return "[MOCK] Aquí aparecería la explicación de la IA."
 
@@ -50,7 +50,7 @@ def get_client():
 
 class HuggingFaceClient:
     """IA real: llama a un modelo de lenguaje de Hugging Face."""
-
+    nombre = "huggingface"
     def __init__(self, token, modelo):
         from huggingface_hub import InferenceClient
 
@@ -68,7 +68,7 @@ class HuggingFaceClient:
 
 class OllamaClient:
     """IA real pero la he cambiado porque hugging face era de pago: llama a un modelo que corre en tu Mac con Ollama."""
-
+    nombre = "ollama"
     def __init__(self, url, modelo):
         self.url = url
         self.modelo = modelo
