@@ -7,6 +7,7 @@ Arranque, con la API encendida en otra terminal:
 Esta página solo se ocupa de la PRESENTACIÓN. Todo lo que sabe del modelo, de
 la IA y del estado del servicio lo pide a la API a través de gateway.py.
 """
+
 import html
 
 import chess
@@ -74,7 +75,11 @@ def construir_tablero(jugadas: list[str], hasta: int):
         try:
             ultima = tablero.push_san(san)
         except ValueError:
-            return tablero, ultima, f"La jugada {i + 1} ({san}) no es válida: el tablero se para ahí."
+            return (
+                tablero,
+                ultima,
+                f"La jugada {i + 1} ({san}) no es válida: el tablero se para ahí.",
+            )
     return tablero, ultima, None
 
 
@@ -147,12 +152,22 @@ with st.sidebar:
         mostrar_errores(salud)
     st.divider()
     st.caption(f"API: `{gateway.url_api()}`")
-    st.link_button("📄 Documentación de la API", f"{gateway.url_api()}/docs", use_container_width=True)
+    st.link_button(
+        "📄 Documentación de la API",
+        f"{gateway.url_api()}/docs",
+        use_container_width=True,
+    )
 
-st.session_state.setdefault("prediccion", None)   # (jugadas normalizadas, PrediccionSalida)
-st.session_state.setdefault("explicacion", None)  # (jugadas normalizadas, ExplicacionSalida)
+st.session_state.setdefault(
+    "prediccion", None
+)  # (jugadas normalizadas, PrediccionSalida)
+st.session_state.setdefault(
+    "explicacion", None
+)  # (jugadas normalizadas, ExplicacionSalida)
 
-tab_predecir, tab_operacion, tab_como = st.tabs(["🔮 Predecir", "📊 Operación", "⚙️ Cómo funciona"])
+tab_predecir, tab_operacion, tab_como = st.tabs(
+    ["🔮 Predecir", "📊 Operación", "⚙️ Cómo funciona"]
+)
 
 # --- PREDECIR ----------------------------------------------------------------------------
 
@@ -172,7 +187,9 @@ with tab_predecir:
         jugadas = moves.split()
         actuales = normalizar(moves)
 
-        if st.button("Predecir", type="primary", use_container_width=True, key="boton_predecir"):
+        if st.button(
+            "Predecir", type="primary", use_container_width=True, key="boton_predecir"
+        ):
             with st.spinner("Consultando el modelo..."):
                 respuesta = gateway.predecir(moves)
             st.session_state.explicacion = None
@@ -203,9 +220,13 @@ with tab_predecir:
             c2.metric("Prob. negras", f"{1 - p:.0%}")
             if 0.4 <= p <= 0.6:
                 st.info("Probabilidad cercana al 50 %: el modelo no lo tiene claro.")
-            st.caption(f"Modelo {prediccion.version} · ha visto {prediccion.n} medias jugadas")
+            st.caption(
+                f"Modelo {prediccion.version} · ha visto {prediccion.n} medias jugadas"
+            )
 
-            if st.button("🤖 Explicar con IA", use_container_width=True, key="boton_explicar"):
+            if st.button(
+                "🤖 Explicar con IA", use_container_width=True, key="boton_explicar"
+            ):
                 with st.spinner("La IA está escribiendo..."):
                     respuesta = gateway.explicar(moves)
                 if respuesta.ok:
@@ -240,7 +261,9 @@ with tab_predecir:
         if error:
             st.warning(error)
         if posicion > N:
-            st.caption(f"⚠️ Estás viendo la media jugada {posicion}: el modelo no la tiene en cuenta.")
+            st.caption(
+                f"⚠️ Estás viendo la media jugada {posicion}: el modelo no la tiene en cuenta."
+            )
         if jugadas:
             st.markdown(html_jugadas(jugadas, posicion), unsafe_allow_html=True)
 
@@ -257,8 +280,10 @@ with tab_operacion:
         d = salud.datos
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("Estado", d.get("status", "?").upper())
-        c2.metric(f"Modelo {d.get('version_modelo', '')}",
-                  "Cargado" if d.get("modelo_cargado") else "No disponible")
+        c2.metric(
+            f"Modelo {d.get('version_modelo', '')}",
+            "Cargado" if d.get("modelo_cargado") else "No disponible",
+        )
         c3.metric("IA generativa", d.get("proveedor_ia", "?"))
         c4.metric("Encendida", formato_duracion(d.get("segundos_encendida", 0)))
 
@@ -272,7 +297,10 @@ with tab_operacion:
             errores = m.get("errores", 0)
             c1, c2, c3 = st.columns(3)
             c1.metric("Peticiones", total)
-            c2.metric("Errores (4xx y 5xx)", f"{errores} ({errores / total:.0%})" if total else "0")
+            c2.metric(
+                "Errores (4xx y 5xx)",
+                f"{errores} ({errores / total:.0%})" if total else "0",
+            )
             c3.metric("Latencia media", f"{m.get('latencia_media_ms', 0):.1f} ms")
 
             filas = [
@@ -283,10 +311,18 @@ with tab_operacion:
             if filas:
                 tabla = (
                     pd.DataFrame(filas)
-                    .pivot_table(index="Ruta", columns="Código", values="Peticiones", fill_value=0)
+                    .pivot_table(
+                        index="Ruta",
+                        columns="Código",
+                        values="Peticiones",
+                        fill_value=0,
+                    )
                     .sort_index(axis=1)
                 )
-                colores = [COLOR_CODIGO.get(str(c), COLOR_OTRO.get(str(c)[0], "#888888")) for c in tabla.columns]
+                colores = [
+                    COLOR_CODIGO.get(str(c), COLOR_OTRO.get(str(c)[0], "#888888"))
+                    for c in tabla.columns
+                ]
                 st.caption("Peticiones por ruta y código de respuesta")
                 st.bar_chart(tabla, color=colores, horizontal=True)
 
@@ -323,24 +359,32 @@ que siguen vivas en la jugada *{N}* (si ya habían terminado, sería hacer tramp
     )
     st.markdown(
         """
-**Variables.** Para cada bando: capturas, jaques, enroque, jugadas de dama y de peón (y su diferencia).
+**Variables.** Para cada bando: capturas, jaques, enroque, jugadas de dama y de peón, y el **material**
+que le queda (peón 1, caballo y alfil 3, torre 5, dama 9), reproduciendo la partida con python-chess.
+De cada una, el valor de blancas, el de negras y la diferencia: 18 variables.
 
 **Modelo.** `StandardScaler` + `LogisticRegression` (scikit-learn), comparado con un modelo
 de referencia que siempre dice "ganan blancas".
 
 **IA generativa.** Mock, Ollama (local y gratis) o Hugging Face, elegidos con `LLM_PROVIDER`.
 
-**Resultados (N = 20, conjunto de test).**
+**Resultados (N = 20, conjunto de test).** Modelo v2, con las variables de material.
 """
     )
     c1, c2, c3 = st.columns(3)
-    c1.metric("Accuracy modelo", "56,1 %")
+    c1.metric("Accuracy modelo v2", "57,5 %", "+1,4 pts frente a v1")
     c2.metric("Accuracy baseline", "51,9 %")
-    c3.metric("Mejora", "+4,2 pts")
+    c3.metric("Mejora sobre el baseline", "+5,6 pts")
 
-    st.markdown("**¿Cuándo se decide una partida?** Accuracy según cuántas medias jugadas ve el modelo:")
+    st.markdown(
+        "**¿Cuándo se decide una partida?** Accuracy según cuántas medias jugadas ve el modelo:"
+    )
     curva = pd.DataFrame(
-        {"Modelo": [0.538, 0.561, 0.616, 0.677], "Baseline": [0.522, 0.519, 0.517, 0.513]},
+        {
+            "Modelo v2 (con material)": [0.533, 0.575, 0.637, 0.701],
+            "Modelo v1": [0.538, 0.561, 0.616, 0.677],
+            "Baseline": [0.522, 0.519, 0.517, 0.513],
+        },
         index=pd.Index([10, 20, 30, 40], name="Medias jugadas"),
     )
     st.line_chart(curva)

@@ -14,7 +14,7 @@ Ingesta → Procesamiento → Modelo sklearn + IA generativa → API (FastAPI) �
 ```bash
 uv sync                      # instalar dependencias
 cp .env.example .env         # configuración: pon tu propia API_KEY (la IA va en modo mock por defecto)
-uv run pytest                # ejecutar los tests (92)
+uv run pytest                # ejecutar los tests (102)
 ```
 
 Arrancar la aplicación (dos terminales, desde la raíz del proyecto):
@@ -31,7 +31,7 @@ uv run chess-predictor predict --explain --moves "e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 e
 ```
 
 ```text
-Ganador previsto: negras (prob. blancas = 0.29)
+Ganador previsto: negras (prob. blancas = 0.162)
 [MOCK] Aquí aparecería la explicación de la IA.
 ```
 
@@ -153,10 +153,11 @@ Se toman solo las N primeras jugadas (`moves.split()[:n]`), se separan las de bl
 | `enroque` | la jugada empieza por `O-O` (0 o 1) | `O-O`, `O-O-O` |
 | `dama` | la jugada empieza por `Q` | `Qf6` |
 | `peones` | la jugada empieza por minúscula | `e4`, `dxc6` |
+| `material` | se reproduce la partida en un tablero con `python-chess` y se suma el valor de las piezas que quedan: peón 1, caballo 3, alfil 3, torre 5, dama 9 (39 al empezar) | tras `Qxd8+`, las negras pierden 9 |
 
-Para cada una se generan tres columnas: `_blancas`, `_negras` y `_diff` (blancas − negras). En total, **15 variables**.
+Para cada una se generan tres columnas: `_blancas`, `_negras` y `_diff` (blancas − negras). En total, **18 variables**. Sus nombres, en orden, están en `features.VARIABLES`.
 
-**Limitación conocida:** todas las capturas cuentan igual (capturar una dama = capturar un peón).
+**Por qué el material (modelo v2).** En el modelo v1, todas las capturas contaban igual: capturar una dama era lo mismo que capturar un peón. El material lo distingue, y es la variable con más peso del modelo v2 (`material_diff`, coeficiente +0,38). Si una jugada del texto no es válida, se cuenta el material de la última posición a la que se ha podido llegar.
 
 ### 4. Entrenamiento y evaluación (`train.py`)
 
@@ -229,14 +230,14 @@ curl -X POST http://localhost:8000/predecir \
 ```
 
 ```json
-{"ganador": "blancas", "prob_blancas": 0.882, "n": 20, "version": "1.0.0"}
+{"ganador": "blancas", "prob_blancas": 0.926, "n": 20, "version": "2.0.0"}
 ```
 
 **Cómo está construida:**
 
 - **Contratos (`schemas.py`):** `PartidaEntrada` valida que lleguen al menos 20 medias jugadas, normaliza los espacios y rechaza campos extra; `PrediccionSalida` y `ExplicacionSalida` definen la respuesta. Si la entrada no cumple, FastAPI responde **422** con el motivo.
 - **API key (`app/security.py`):** cabecera `X-API-Key` comparada en tiempo constante con `API_KEY`. Si falta o no coincide → **401**. Si `API_KEY` no está configurada, se rechaza todo.
-- **Modelo como dependencia (`app/dependencies.py`):** `ModeloDep` carga el modelo una sola vez (`lru_cache` en `cargador.py`) y comprueba que su N coincide con el de la API. Si no se puede cargar → **503**. En los tests se sustituye por un modelo falso con `dependency_overrides`.
+- **Modelo como dependencia (`app/dependencies.py`):** `ModeloDep` carga el modelo una sola vez (`lru_cache` en `cargador.py`) y comprueba que su N y sus variables coinciden con las del código (así no se sirve por error un modelo v1). Si no se puede cargar → **503**. En los tests se sustituye por un modelo falso con `dependency_overrides`.
 - **`/explicar` solo recibe las jugadas:** la probabilidad la calcula la propia API, para que nadie pueda pedir a la IA que explique una probabilidad inventada.
 
 ### Monitorización
@@ -260,31 +261,37 @@ uv run streamlit run frontend/app.py       # con la API ya arrancada
 
 ## Resultados
 
-Con N = 20:
+Modelo v2 (con material), N = 20:
 
 ```json
 {
   "n": 20,
   "partidas_train": 13295,
   "partidas_test": 3324,
-  "accuracy": 0.561,
-  "f1": 0.626,
+  "accuracy": 0.575,
+  "f1": 0.639,
   "accuracy_baseline": 0.519
 }
 ```
 
-Evolución según N:
+Comparación del modelo v1 (15 variables, Proyecto II) con el v2 (18 variables, con material), mismo split de test:
 
-| N (medias jugadas) | Accuracy modelo | Accuracy baseline |
-|---|---|---|
-| 10 | 0,538 | 0,522 |
-| 20 | 0,561 | 0,519 |
-| 30 | 0,616 | 0,517 |
-| 40 | **0,677** | 0,513 |
+| N (medias jugadas) | Baseline | Modelo v1 | Modelo v2 | v2 − v1 |
+|---|---|---|---|---|
+| 10 | 0,522 | 0,538 | 0,533 | −0,5 pts |
+| 20 | 0,519 | 0,561 | **0,575** | +1,4 pts |
+| 30 | 0,517 | 0,616 | **0,637** | +2,1 pts |
+| 40 | 0,513 | 0,677 | **0,701** | +2,4 pts |
 
-**Conclusión:** cuantas más jugadas ve el modelo, mejor predice. Con pocas jugadas la partida apenas está decidida.
+Las métricas de cada N están en `reports/metricas_n{N}.json`.
 
-**Sobre N:** subir N mejora la accuracy, pero hace la pregunta más fácil (la partida ya está más decidida) y deja menos partidas. Por eso N se mantiene como parámetro (por defecto, 20) y el resultado principal es la **curva de accuracy según N**. Para mejorar la accuracy sin subir N, la vía es mejorar las variables (ver [Próximos pasos](#próximos-pasos)).
+**Conclusiones:**
+
+- Cuantas más jugadas ve el modelo, mejor predice. Con pocas jugadas la partida apenas está decidida.
+- El material **mejora el modelo a partir de N = 20**, y más cuanto mayor es N, porque es cuando ya ha habido intercambios. Con N = 20 el modelo pasa de superar al baseline en 4,2 puntos a superarlo en 5,6.
+- Con N = 10 no ayuda (−0,5 puntos, dentro del ruido): en las 10 primeras medias jugadas casi nunca se pierde material.
+
+**Sobre N:** subir N mejora la accuracy, pero hace la pregunta más fácil (la partida ya está más decidida) y deja menos partidas. Por eso N se mantiene como parámetro (por defecto, 20) y el resultado principal es la **curva de accuracy según N**. Para mejorar la accuracy sin subir N, la vía es mejorar las variables, como se ha hecho con el material.
 
 **Sobre las métricas:**
 
@@ -338,7 +345,7 @@ uv run chess-predictor train --n 20
 
 Opciones: `--n` (medias jugadas, por defecto 20) y `--data` (ruta del CSV, por defecto `data/raw/games.csv`).
 
-El repositorio incluye ya entrenado el modelo de N = 20 (`models/modelo_n20.joblib`) y sus métricas, así que se puede predecir sin entrenar. Hay que volver a entrenar cuando:
+El repositorio incluye ya entrenado el modelo v2 de N = 20 (`models/modelo_n20.joblib`) y sus métricas, así que se puede predecir sin entrenar. Hay que volver a entrenar cuando:
 
 - se añaden partidas nuevas al CSV;
 - cambian las variables (`features.py`);
@@ -362,8 +369,8 @@ Opciones: `--moves` (jugadas separadas por espacios, obligatorio), `--n` (N del 
 ## Tests
 
 ```bash
-uv run pytest                        # todos (92)
-uv run pytest -m "not integration"   # sin el de integración (91)
+uv run pytest                        # todos (102)
+uv run pytest -m "not integration"   # sin el de integración (101)
 uv run pytest -m integration         # solo integración (1)
 ```
 
@@ -372,7 +379,8 @@ No necesitan la API arrancada, ni Ollama, ni token: la IA va siempre en modo moc
 | Archivo | Tests | Qué comprueba |
 |---|---|---|
 | `test_data.py` | 5 | Carga, validación (columnas, `winner`) y limpieza (duplicados, tablas, filtro `turns`, `target`). |
-| `test_features.py` | 3 | Variables de una partida contada a mano y **test anti-leakage**: solo se usan las N primeras jugadas. |
+| `test_features.py` | 9 | Variables de una partida contada a mano, **test anti-leakage** (solo se usan las N primeras jugadas) y material: 39 al empezar, una dama vale más que un peón, jugadas no válidas. |
+| `test_cargador.py` | 4 | El cargador rechaza un modelo con otra N o sin las variables de material, y el modelo versionado es compatible. |
 | `test_llm.py` | 13 | Elección del cliente según `LLM_PROVIDER`, que todos cumplen el contrato `ClienteIA`, timeouts, reintentos y que un fallo de la IA no rompe nada. |
 | `test_integracion.py` | 1 | Entrenar → guardar → cargar → predecir, con un CSV pequeño de 40 partidas en una carpeta temporal. |
 | `test_api.py` | 32 | `/predecir` y `/explicar`: 200 (con modelo falso y con el real), 401, 422 (pocas jugadas, campos extra, tipos), 503 (modelo inexistente o incompatible), que la API key se comprueba antes que los datos y que `/docs` documenta todos los códigos. |
@@ -399,18 +407,18 @@ chess-predictor/
 ├── src/chess_predictor/
 │   ├── config.py                 # rutas, N y versión del modelo
 │   ├── schemas.py                # contratos Pydantic
-│   ├── cargador.py               # carga el modelo una vez y comprueba su N
+│   ├── cargador.py               # carga el modelo una vez y comprueba su N y sus variables
 │   ├── inference.py              # contratos ↔ código del modelo
 │   ├── load_data.py              # carga, validación y limpieza
-│   ├── features.py               # variables a partir de las N primeras jugadas
+│   ├── features.py               # variables (conteos y material) de las N primeras jugadas
 │   ├── train.py                  # entrenamiento, evaluación y guardado
 │   ├── predict.py                # carga del modelo e inferencia
 │   ├── llm.py                    # clientes de IA generativa (mock, Ollama, Hugging Face)
 │   └── cli.py                    # comando chess-predictor (train / predict)
-├── tests/                        # 92 tests
+├── tests/                        # 102 tests
 ├── data/raw/games.csv
-├── models/modelo_n20.joblib      # modelo entrenado (N = 20)
-├── reports/metricas_n20.json     # métricas
+├── models/modelo_n20.joblib      # modelo v2 entrenado (N = 20)
+├── reports/                      # métricas de cada N (metricas_n10.json … metricas_n40.json)
 ├── logs/                         # logs del pipeline y de la API (no se suben)
 ├── .env.example
 ├── pyproject.toml
@@ -421,7 +429,6 @@ chess-predictor/
 
 ## Próximos pasos
 
-- **Mejora del modelo:** añadir el **material** de cada bando con la librería `chess` (solo afecta a `features.py`) y comparar modelo v1 vs. v2 con la curva de accuracy según N.
 - **Integración continua:** ejecutar los tests automáticamente en cada push con GitHub Actions.
 - **Empaquetado y despliegue:** imágenes Docker de la API y del dashboard.
 - **Comparación con rating:** entrenar un modelo con jugadas + rating para medir cuánto aportan las jugadas por sí mismas.
