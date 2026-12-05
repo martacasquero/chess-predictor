@@ -1,26 +1,62 @@
 # Chess Predictor ♟️
 
-Predicción de **quién ganará una partida de ajedrez (blancas o negras)** a partir de sus **N primeras jugadas**, con una explicación en lenguaje natural generada por IA.
+Predicción de **quién ganará una partida de ajedrez (blancas o negras)** a partir de sus **N primeras jugadas**, con una explicación en lenguaje natural generada por IA. El modelo se sirve con una **API FastAPI** y se usa desde un **dashboard web en Streamlit**.
 
 ```text
-datos (Lichess) → modelo sklearn → pipeline con inferencia → explicación con IA generativa
+Ingesta → Procesamiento → Modelo sklearn + IA generativa → API (FastAPI) → Dashboard (Streamlit)
 ```
+
+- **Proyecto II:** datos, pipeline, modelo, inferencia por CLI e IA generativa (mock y real).
+- **Proyecto III:** contratos tipados, API con API key, monitorización, dashboard que consume la API y tests de punta a punta.
 
 ## Inicio rápido
 
 ```bash
 uv sync                      # instalar dependencias
-cp .env.example .env         # configuración (por defecto, IA en modo mock)
-uv run pytest                # ejecutar los tests
-uv run chess-predictor predict --explain --moves "e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nxd5 Nxf7 Kxf7 Qf3+ Ke6 Nc3 Nb4 a3 Nxc2+ Kd1 Nxa1"
+cp .env.example .env         # configuración: pon tu propia API_KEY (la IA va en modo mock por defecto)
+uv run pytest                # ejecutar los tests (92)
 ```
 
-Resultado:
+Arrancar la aplicación (dos terminales, desde la raíz del proyecto):
+
+```bash
+uv run uvicorn app.main:app --reload       # terminal 1: la API → http://localhost:8000/docs
+uv run streamlit run frontend/app.py       # terminal 2: el dashboard → http://localhost:8501
+```
+
+Predicción por línea de comandos, sin API:
+
+```bash
+uv run chess-predictor predict --explain --moves "e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nxd5 Nxf7 Kxf7 Qf3+ Ke6 Nc3 Nb4 a3 Nxc2+ Kd1 Nxa1"
+```
 
 ```text
 Ganador previsto: negras (prob. blancas = 0.29)
 [MOCK] Aquí aparecería la explicación de la IA.
 ```
+
+## Arquitectura
+
+```text
+                    ┌──────────────────────────── app/ (FastAPI) ─────────────────────────────┐
+Streamlit           │  GET  /health     público: estado del servicio                          │
+frontend/app.py     │  POST /predecir   ─┐                                                     │
+   │                │  POST /explicar   ─┼─ X-API-Key ─▶ src/chess_predictor/inference.py     │
+   └─ gateway.py ───┼─ GET  /metricas   ─┤                  ├─ predict.py  → modelo sklearn    │
+      (HTTP)        │  GET  /logs       ─┘                  └─ llm.py      → IA generativa     │
+                    │  middleware: mide cada petición → métricas + logs/api.log               │
+                    └─────────────────────────────────────────────────────────────────────────┘
+```
+
+El código está en tres capas, y cada una se puede cambiar sin tocar las demás:
+
+| Capa | Carpeta | Qué sabe |
+|---|---|---|
+| Web | `app/` | HTTP: rutas, API key, códigos 401/422/503, métricas y logs |
+| Contratos e inferencia | `src/chess_predictor/schemas.py`, `inference.py`, `cargador.py` | Traduce entre los esquemas Pydantic y el código del modelo. No depende de FastAPI |
+| Modelo (Proyecto II) | `src/chess_predictor/` | Datos, variables, entrenamiento, predicción e IA |
+
+El dashboard **no importa el modelo ni la IA**: todo lo pide a la API por HTTP a través de `frontend/gateway.py`.
 
 ## Problema
 
@@ -37,8 +73,8 @@ En el dataset hay 10.001 victorias de blancas y 9.107 de negras.
 
 - **Archivo:** `data/raw/games.csv`
 - **Tamaño:** 20.058 partidas, 16 columnas.
-- **Origen:** partidas recogidas de una selección de usuarios de [Lichess.org](https://lichess.org).
-- **Licencia:** _pendiente de indicar_.
+- **Origen:** [Chess Game Dataset (Lichess)](https://www.kaggle.com/datasets/datasnaek/chess), de Mitchell J (Kaggle). Partidas de [Lichess.org](https://lichess.org) recogidas con la API de Lichess a partir de los miembros de varios equipos de la plataforma.
+- **Licencia:** CC0: Public Domain (según la ficha del dataset en Kaggle).
 - **Motivación:** comprobar cuánta información sobre el resultado contienen las primeras jugadas de una partida y en qué momento se "decide".
 
 ### Características comprobadas
@@ -76,20 +112,20 @@ si un archivo nuevo de partidas no trae alguna columna que no usamos, el pipelin
 
 ```text
 games.csv → carga → validación → limpieza → variables → entrenamiento → evaluación → modelo .joblib
-            └─────────── data.py ──────────┘  features.py  └──────────── train.py ─────────────┘
+            └──────── load_data.py ────────┘  features.py  └──────────── train.py ─────────────┘
 
 partida nueva → modelo .joblib → predicción → explicación con IA
                 └────── predict.py ──────┘    └─── llm.py ───┘
 ```
 
-Todo se ejecuta con un único comando (`cli.py`) y deja registro en `logs/pipeline.log`.
+El CLI (`cli.py`) ejecuta el pipeline con un único comando y deja registro en `logs/pipeline.log`.
 
-### 1. Carga y validación (`data.py`)
+### 1. Carga y validación (`load_data.py`)
 
 - `load_raw(path)`: lee el CSV; si no existe, lanza `FileNotFoundError` con un mensaje claro.
 - `validate(df)`: comprueba que existen las columnas necesarias y que `winner` solo contiene `white`, `black` o `draw`. Si no, lanza `ValueError`.
 
-### 2. Limpieza (`data.py`)
+### 2. Limpieza (`load_data.py`)
 
 `clean(df, n)`:
 
@@ -148,7 +184,7 @@ Para cada una se generan tres columnas: `_blancas`, `_negras` y `_diff` (blancas
 
 La IA traduce la predicción a lenguaje natural, como un comentarista: recibe las N primeras jugadas y la probabilidad, y explica en 3 frases por qué el modelo podría pensar eso.
 
-Todos los clientes tienen la **misma función `generate(prompt)`**, así que son intercambiables y se pueden añadir proveedores nuevos sin tocar el resto del código:
+**Contrato tipado.** Todos los clientes cumplen el `Protocol` `ClienteIA`: un atributo `nombre` y un método `generate(prompt: str) -> str`. Son intercambiables, y se puede añadir un proveedor nuevo sin tocar el resto del código.
 
 | Proveedor | `LLM_PROVIDER` | Requisitos |
 |---|---|---|
@@ -160,9 +196,67 @@ Todos los clientes tienen la **misma función `generate(prompt)`**, así que son
 
 - Sin `LLM_PROVIDER`, se usa el mock: por defecto nunca se llama a un servicio externo.
 - Si el proveedor es desconocido o falta `HF_TOKEN`, se registra un aviso y se usa el mock.
-- Si la llamada a la IA falla (Ollama apagado, sin créditos…), se registra el error y se devuelve *"No se ha podido generar la explicación."*: **la predicción se muestra igualmente**.
+- **Timeout:** cada llamada a Ollama o a Hugging Face espera como máximo 60 s.
+- **Reintentos:** si la llamada falla, `explain()` lo vuelve a intentar una vez tras una pausa (2 intentos en total, para todos los proveedores). Cada fallo queda en el log.
+- Si todos los intentos fallan, se devuelve *"No se ha podido generar la explicación."*: **la predicción se muestra igualmente**.
 
 **Nota sobre Hugging Face:** el cliente está implementado y la llamada llega a la API, pero devuelve `402 Payment Required` porque las cuentas gratuitas ya no incluyen créditos para Inference Providers. Por eso el proveedor real utilizado es **Ollama**.
+
+## API (`app/`)
+
+Arranque y documentación interactiva:
+
+```bash
+uv run uvicorn app.main:app --reload
+# http://localhost:8000/docs
+```
+
+| Método | Ruta | API key | Qué hace | Respuestas |
+|---|---|---|---|---|
+| `GET` | `/health` | No | Estado del servicio: `ok` o `degradado`, si el modelo está cargado, proveedor de IA, versión y tiempo encendida | 200 |
+| `POST` | `/predecir` | Sí | Ganador previsto y probabilidad de que ganen blancas | 200, 401, 422, 503 |
+| `POST` | `/explicar` | Sí | Predice y pide a la IA que lo explique | 200, 401, 422, 503 |
+| `GET` | `/metricas` | Sí | Peticiones por ruta y código, errores, latencia media | 200, 401 |
+| `GET` | `/logs?lineas=50` | Sí | Últimas líneas de `logs/api.log` (de 1 a 500) | 200, 401, 422 |
+
+Ejemplo:
+
+```bash
+curl -X POST http://localhost:8000/predecir \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: <tu API_KEY>" \
+  -d '{"moves": "e4 e5 Nf3 Nf6 d4 d6 dxe5 dxe5 Qxd8+ Kxd8 Nxe5 Be7 Nxf7+ Ke8 Nxh8 Bb4+ Bd2 Nd5 exd5 Bd6"}'
+```
+
+```json
+{"ganador": "blancas", "prob_blancas": 0.882, "n": 20, "version": "1.0.0"}
+```
+
+**Cómo está construida:**
+
+- **Contratos (`schemas.py`):** `PartidaEntrada` valida que lleguen al menos 20 medias jugadas, normaliza los espacios y rechaza campos extra; `PrediccionSalida` y `ExplicacionSalida` definen la respuesta. Si la entrada no cumple, FastAPI responde **422** con el motivo.
+- **API key (`app/security.py`):** cabecera `X-API-Key` comparada en tiempo constante con `API_KEY`. Si falta o no coincide → **401**. Si `API_KEY` no está configurada, se rechaza todo.
+- **Modelo como dependencia (`app/dependencies.py`):** `ModeloDep` carga el modelo una sola vez (`lru_cache` en `cargador.py`) y comprueba que su N coincide con el de la API. Si no se puede cargar → **503**. En los tests se sustituye por un modelo falso con `dependency_overrides`.
+- **`/explicar` solo recibe las jugadas:** la probabilidad la calcula la propia API, para que nadie pueda pedir a la IA que explique una probabilidad inventada.
+
+### Monitorización
+
+- **Middleware:** mide cada petición y la apunta en las métricas (en memoria) y en `logs/api.log`:
+  `2026-12-05 16:40:12 | INFO | chess_predictor.api | POST /predecir -> 200 (14.2 ms)`
+- **`/health`** responde siempre 200: si el modelo no carga, dice `degradado` en lugar de fallar.
+- **`/metricas`** y **`/logs`** dan los datos que muestra la pestaña *Operación* del dashboard.
+
+## Dashboard (`frontend/`)
+
+```bash
+uv run streamlit run frontend/app.py       # con la API ya arrancada
+```
+
+- **🔮 Predecir:** tablero dibujado con `python-chess` y un deslizador para recorrer la partida, barra de probabilidad junto al tablero, ganador previsto y botón para pedir la explicación a la IA. Las jugadas que el modelo no ve (a partir de la 21) aparecen atenuadas.
+- **📊 Operación:** estado del servicio (`/health`), métricas, gráfico de peticiones por ruta y código, y logs recientes.
+- **⚙️ Cómo funciona:** el problema, la arquitectura y los resultados.
+
+`frontend/gateway.py` es el único punto de contacto con la API: crea el cliente HTTP (URL, `X-API-Key` y timeout) y traduce cada respuesta (200, 401, 422, 503, API apagada o respuesta inesperada) a un mensaje para el usuario. `app.py` solo se ocupa de la presentación.
 
 ## Resultados
 
@@ -190,7 +284,7 @@ Evolución según N:
 
 **Conclusión:** cuantas más jugadas ve el modelo, mejor predice. Con pocas jugadas la partida apenas está decidida.
 
-**Sobre N:** subir N mejora la accuracy, pero hace la pregunta más fácil (la partida ya está más decidida) y deja menos partidas. Por eso N se mantiene como parámetro (por defecto, 20) y el resultado principal es la **curva de accuracy según N**. Para mejorar la accuracy sin subir N, la vía es mejorar las variables (ver [Próximos pasos](#próximos-pasos-proyecto-iii)).
+**Sobre N:** subir N mejora la accuracy, pero hace la pregunta más fácil (la partida ya está más decidida) y deja menos partidas. Por eso N se mantiene como parámetro (por defecto, 20) y el resultado principal es la **curva de accuracy según N**. Para mejorar la accuracy sin subir N, la vía es mejorar las variables (ver [Próximos pasos](#próximos-pasos)).
 
 **Sobre las métricas:**
 
@@ -199,13 +293,13 @@ Evolución según N:
 
 ## Instalación
 
-El proyecto usa [uv](https://docs.astral.sh/uv/).
+El proyecto usa [uv](https://docs.astral.sh/uv/) y Python 3.14.
 
 ```bash
 uv sync
 ```
 
-También hay un `requirements.txt` (generado con `uv export`) para instalar con pip:
+También hay un `requirements.txt` (generado con `uv export --format requirements-txt --no-hashes --no-dev`) para instalar con pip:
 
 ```bash
 pip install -r requirements.txt
@@ -213,23 +307,24 @@ pip install -r requirements.txt
 
 ## Configuración
 
-Copia la plantilla y edítala si quieres usar una IA real:
-
 ```bash
 cp .env.example .env
 ```
 
 | Variable | Por defecto | Descripción |
 |---|---|---|
+| `API_KEY` | _(vacío)_ | Clave que exige la API en la cabecera `X-API-Key` y que envía el dashboard. **Sin ella, la API rechaza todas las peticiones protegidas.** |
+| `API_URL` | `http://localhost:8000` | Dirección de la API que usa el dashboard |
+| `MODEL_PATH` | `models/modelo_n20.joblib` | Modelo que sirve la API |
 | `LLM_PROVIDER` | `mock` | `mock`, `ollama` o `huggingface` |
 | `OLLAMA_URL` | `http://localhost:11434` | Dirección del servidor de Ollama |
 | `OLLAMA_MODEL` | `llama3.2:3b` | Modelo de Ollama |
 | `HF_TOKEN` | _(vacío)_ | Token de Hugging Face |
 | `HF_MODEL` | `meta-llama/Llama-3.1-8B-Instruct` | Modelo de Hugging Face |
 
-El archivo `.env` **no se sube al repositorio** (está en `.gitignore`).
+El archivo `.env` **no se sube al repositorio** (está en `.gitignore`). Las variables definidas en la terminal tienen prioridad sobre las de `.env`.
 
-## Uso
+## Uso del CLI
 
 ```bash
 uv run chess-predictor --help
@@ -254,57 +349,69 @@ El repositorio incluye ya entrenado el modelo de N = 20 (`models/modelo_n20.jobl
 
 ```bash
 uv run chess-predictor predict --moves "e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 d5 exd5 Nxd5 Nxf7 Kxf7 Qf3+ Ke6 Nc3 Nb4 a3 Nxc2+ Kd1 Nxa1"
-```
-
-Con explicación de la IA:
-
-```bash
-uv run chess-predictor predict --explain --moves "..."
+uv run chess-predictor predict --explain --moves "..."     # con explicación de la IA
 ```
 
 Opciones: `--moves` (jugadas separadas por espacios, obligatorio), `--n` (N del modelo a usar, por defecto 20) y `--explain`.
 
 ### Logs y errores
 
-- Todos los pasos se registran en consola y en `logs/pipeline.log`, con fecha y hora.
+- El CLI registra cada paso en consola y en `logs/pipeline.log`; la API, en `logs/api.log`.
 - Los errores esperables (CSV o modelo inexistente, partida demasiado corta) se muestran como una línea de `ERROR` clara y el comando termina con código de salida `1`.
 
 ## Tests
 
 ```bash
-uv run pytest -v                     # todos (16)
-uv run pytest -m "not integration"   # solo unitarios (15)
+uv run pytest                        # todos (92)
+uv run pytest -m "not integration"   # sin el de integración (91)
 uv run pytest -m integration         # solo integración (1)
 ```
 
-| Archivo | Tipo | Qué comprueba |
+No necesitan la API arrancada, ni Ollama, ni token: la IA va siempre en modo mock y la API se prueba en el mismo proceso con `TestClient`.
+
+| Archivo | Tests | Qué comprueba |
 |---|---|---|
-| `test_data.py` | Unitarios | Carga, validación (columnas, `winner`) y limpieza (duplicados, tablas, filtro `turns`, `target`). |
-| `test_features.py` | Unitarios | Variables de una partida contada a mano y **test anti-leakage**: solo se usan las N primeras jugadas. |
-| `test_llm.py` | Unitarios | Elección del cliente según `LLM_PROVIDER` y que un fallo de la IA no rompe el pipeline. No necesitan internet, Ollama ni token. |
-| `test_integracion.py` | Integración | Entrenar → guardar → cargar → predecir, con un CSV pequeño de 40 partidas en una carpeta temporal. |
+| `test_data.py` | 5 | Carga, validación (columnas, `winner`) y limpieza (duplicados, tablas, filtro `turns`, `target`). |
+| `test_features.py` | 3 | Variables de una partida contada a mano y **test anti-leakage**: solo se usan las N primeras jugadas. |
+| `test_llm.py` | 13 | Elección del cliente según `LLM_PROVIDER`, que todos cumplen el contrato `ClienteIA`, timeouts, reintentos y que un fallo de la IA no rompe nada. |
+| `test_integracion.py` | 1 | Entrenar → guardar → cargar → predecir, con un CSV pequeño de 40 partidas en una carpeta temporal. |
+| `test_api.py` | 32 | `/predecir` y `/explicar`: 200 (con modelo falso y con el real), 401, 422 (pocas jugadas, campos extra, tipos), 503 (modelo inexistente o incompatible), que la API key se comprueba antes que los datos y que `/docs` documenta todos los códigos. |
+| `test_monitor.py` | 10 | `/health` (`ok` y `degradado`), `/metricas`, `/logs` y que el middleware cuenta cada petición con su código. |
+| `test_gateway.py` | 23 | Cliente HTTP del dashboard contra la API real y con `MockTransport` (API apagada, timeout, 500, JSON que no cumple el contrato). |
+| `test_app.py` | 5 | La página de Streamlit con `AppTest`: carga, predice, explica, muestra los errores de la API y no se rompe si la API está apagada. |
+
+Fixtures comunes en `tests/conftest.py`: API key de test, IA en modo mock y un modelo falso con la misma forma que el real.
 
 ## Estructura
 
 ```text
 chess-predictor/
-├── data/raw/games.csv
-├── models/modelo_n20.joblib    # modelo entrenado (N = 20)
-├── reports/metricas_n20.json   # métricas
-├── logs/                       # logs del pipeline (no se suben)
+├── app/                          # API FastAPI
+│   ├── main.py                   # crea la app, logging, middleware y routers
+│   ├── config.py                 # lee .env y API_KEY
+│   ├── security.py               # X-API-Key → 401
+│   ├── dependencies.py           # ModeloDep → 503 si el modelo no carga
+│   ├── monitor.py                # métricas en memoria
+│   └── routers/                  # health, prediccion, explicacion y monitor
+├── frontend/                     # dashboard Streamlit
+│   ├── app.py                    # presentación
+│   └── gateway.py                # cliente HTTP de la API
 ├── src/chess_predictor/
-│   ├── __init__.py
-│   ├── data.py                 # carga, validación y limpieza
-│   ├── features.py             # variables a partir de las N primeras jugadas
-│   ├── train.py                # entrenamiento, evaluación y guardado
-│   ├── predict.py              # carga del modelo e inferencia
-│   ├── llm.py                  # clientes de IA generativa (mock, Ollama, Hugging Face)
-│   └── cli.py                  # comando chess-predictor (train / predict)
-├── tests/
-│   ├── test_data.py
-│   ├── test_features.py
-│   ├── test_llm.py
-│   └── test_integracion.py
+│   ├── config.py                 # rutas, N y versión del modelo
+│   ├── schemas.py                # contratos Pydantic
+│   ├── cargador.py               # carga el modelo una vez y comprueba su N
+│   ├── inference.py              # contratos ↔ código del modelo
+│   ├── load_data.py              # carga, validación y limpieza
+│   ├── features.py               # variables a partir de las N primeras jugadas
+│   ├── train.py                  # entrenamiento, evaluación y guardado
+│   ├── predict.py                # carga del modelo e inferencia
+│   ├── llm.py                    # clientes de IA generativa (mock, Ollama, Hugging Face)
+│   └── cli.py                    # comando chess-predictor (train / predict)
+├── tests/                        # 92 tests
+├── data/raw/games.csv
+├── models/modelo_n20.joblib      # modelo entrenado (N = 20)
+├── reports/metricas_n20.json     # métricas
+├── logs/                         # logs del pipeline y de la API (no se suben)
 ├── .env.example
 ├── pyproject.toml
 ├── requirements.txt
@@ -312,15 +419,12 @@ chess-predictor/
 └── README.md
 ```
 
-## Próximos pasos (Proyecto III)
+## Próximos pasos
 
-La estructura es modular: cada paso está en su propio módulo, así que lo siguiente se añade **sin reescribir el núcleo**.
-
-- **API / app:** endpoint de predicción que reutiliza `load_model` y `predict`, y endpoint de explicación que reutiliza `explain` y `get_client`.
 - **Mejora del modelo:** añadir el **material** de cada bando con la librería `chess` (solo afecta a `features.py`) y comparar modelo v1 vs. v2 con la curva de accuracy según N.
+- **Integración continua:** ejecutar los tests automáticamente en cada push con GitHub Actions.
+- **Empaquetado y despliegue:** imágenes Docker de la API y del dashboard.
 - **Comparación con rating:** entrenar un modelo con jugadas + rating para medir cuánto aportan las jugadas por sí mismas.
-- **CI:** ejecutar los tests automáticamente en cada push.
-- **Despliegue y monitorización.**
 
 ## Uso de IA en el desarrollo
 
