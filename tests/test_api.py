@@ -3,6 +3,7 @@
 Se ejecutan sin arrancar uvicorn: TestClient llama a la API en el mismo proceso.
 """
 import pytest
+from conftest import CABECERAS, bundle_falso
 from fastapi.testclient import TestClient
 
 import app.dependencies
@@ -11,7 +12,6 @@ from app.dependencies import obtener_modelo
 from app.main import app as api
 from chess_predictor.cargador import ModeloIncompatible
 from chess_predictor.config import RUTA_MODELO, VERSION_MODELO
-from conftest import CABECERAS, bundle_falso
 
 cliente = TestClient(api, headers=CABECERAS)
 cliente_sin_clave = TestClient(api)

@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 import chess_predictor.llm
-
 from chess_predictor.config import NUMERO_DE_JUGADAS
 from chess_predictor.schemas import EJEMPLO_PARTIDA
 

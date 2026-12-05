@@ -1,8 +1,10 @@
-from fastapi import APIRouter ,Depends
+from fastapi import APIRouter, Depends
+
 from app.dependencies import ModeloDep
-from chess_predictor.inference import explicar 
-from chess_predictor.schemas import PartidaEntrada, ExplicacionSalida
 from app.security import verificar_api_key
+from chess_predictor.inference import explicar
+from chess_predictor.schemas import ExplicacionSalida, PartidaEntrada
+
 router = APIRouter(tags=["ia generativa"],dependencies=[Depends(verificar_api_key)])
 
 @router.post("/explicar", 

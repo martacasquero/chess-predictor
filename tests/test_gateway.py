@@ -4,15 +4,15 @@ Sin arrancar uvicorn: a gateway se le pasa
   - el TestClient de FastAPI, que es un httpx.Client conectado a la API real, o
   - un httpx.Client con MockTransport, que simula caídas y respuestas raras.
 """
+import gateway
 import httpx
 import pytest
+from conftest import CABECERAS, bundle_falso
 from fastapi.testclient import TestClient
 
-import gateway
 from app.dependencies import obtener_modelo
 from app.main import app as api
 from chess_predictor.schemas import ExplicacionSalida, PrediccionSalida
-from conftest import CABECERAS, bundle_falso
 
 
 @pytest.fixture

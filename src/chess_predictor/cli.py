@@ -5,11 +5,11 @@ import logging
 import os
 import sys
 
-from chess_predictor.predict import load_model, predict
-from chess_predictor.train import train
 from dotenv import load_dotenv
 
 from chess_predictor.llm import explain, get_client
+from chess_predictor.predict import load_model, predict
+from chess_predictor.train import train
 
 logger = logging.getLogger("chess_predictor")
 

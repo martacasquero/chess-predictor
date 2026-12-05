@@ -1,6 +1,8 @@
-from chess_predictor.cargador import cargar_modelo, ModeloIncompatible
 from typing import Annotated
+
 from fastapi import Depends, HTTPException, status
+
+from chess_predictor.cargador import ModeloIncompatible, cargar_modelo
 
 MENSAJE_MODELO_NO_DISPONIBLE = "Modelo no disponible temporalmente. Intenta de nuevo más tarde."
 

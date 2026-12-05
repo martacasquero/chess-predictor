@@ -1,9 +1,11 @@
 #endpoint POST /predict  (con API key)
-from fastapi import APIRouter ,Depends
-from chess_predictor.inference import predecir
+from fastapi import APIRouter, Depends
+
+from app.dependencies import ModeloDep
 from app.security import verificar_api_key
-from chess_predictor.schemas import PartidaEntrada,PrediccionSalida
-from app.dependencies import ModeloDep 
+from chess_predictor.inference import predecir
+from chess_predictor.schemas import PartidaEntrada, PrediccionSalida
+
 router = APIRouter(dependencies=[Depends(verificar_api_key)])
 
 @router.post("/predecir", tags = ["prediccion de la partida de ajedrez"],

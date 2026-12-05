@@ -1,5 +1,6 @@
 from functools import lru_cache
-from chess_predictor.config import RUTA_MODELO, NUMERO_DE_JUGADAS
+
+from chess_predictor.config import NUMERO_DE_JUGADAS, RUTA_MODELO
 from chess_predictor.predict import load_model
 
 

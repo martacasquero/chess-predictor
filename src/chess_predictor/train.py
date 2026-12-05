@@ -12,8 +12,8 @@ from sklearn.model_selection import train_test_split
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from chess_predictor.load_data import clean, load_raw, validate
 from chess_predictor.features import build_features
+from chess_predictor.load_data import clean, load_raw, validate
 
 logger = logging.getLogger(__name__)
 

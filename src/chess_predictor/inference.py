@@ -1,8 +1,8 @@
-from chess_predictor.schemas import PartidaEntrada, PrediccionSalida, ExplicacionSalida
-from chess_predictor.config import VERSION_MODELO
 from chess_predictor.cargador import cargar_modelo
-from chess_predictor.llm import get_client, explain
+from chess_predictor.config import VERSION_MODELO
+from chess_predictor.llm import explain, get_client
 from chess_predictor.predict import predict
+from chess_predictor.schemas import ExplicacionSalida, PartidaEntrada, PrediccionSalida
 
 
 def predecir(entrada: PartidaEntrada, bundle: dict | None = None) -> PrediccionSalida:

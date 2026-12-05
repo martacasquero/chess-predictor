@@ -6,14 +6,14 @@ completo: interfaz → gateway → API → modelo (falso).
 """
 from pathlib import Path
 
+import gateway
 import pytest
+from conftest import CABECERAS, bundle_falso
 from fastapi.testclient import TestClient
 from streamlit.testing.v1 import AppTest
 
-import gateway
 from app.dependencies import obtener_modelo
 from app.main import app as api
-from conftest import CABECERAS, bundle_falso
 
 RUTA_APP = str(Path(__file__).resolve().parents[1] / "frontend" / "app.py")
 FUNCIONES = ["consultar_salud", "predecir", "explicar", "obtener_metricas", "obtener_logs"]

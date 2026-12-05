@@ -1,7 +1,9 @@
 """Contratos de entrada y salida del modelo."""
 
 from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
 from chess_predictor.config import NUMERO_DE_JUGADAS
 
 EJEMPLO_PARTIDA = {

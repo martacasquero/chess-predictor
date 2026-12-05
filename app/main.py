@@ -10,7 +10,12 @@ import time
 from fastapi import FastAPI, Request
 
 from app.monitor import METRICAS, RUTA_LOG
-from app.routers import explicacion_router, health_router, monitor_router, prediccion_router
+from app.routers import (
+    explicacion_router,
+    health_router,
+    monitor_router,
+    prediccion_router,
+)
 
 # --- Logging: consola + logs/api.log -------------------------------------------
 RUTA_LOG.parent.mkdir(parents=True, exist_ok=True)

@@ -1,6 +1,7 @@
 """Métricas de la API, guardadas en memoria. Se reinician cada vez que arranca la API."""
 import time
 from collections import Counter, deque
+
 from chess_predictor.config import RAIZ
 
 RUTA_LOG = RAIZ / "logs" / "api.log"

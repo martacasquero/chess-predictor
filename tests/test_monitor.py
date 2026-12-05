@@ -1,4 +1,5 @@
 """Tests de la monitorización: GET /health, GET /metricas, GET /logs y el middleware."""
+from conftest import CABECERAS, bundle_falso
 from fastapi.testclient import TestClient
 
 import app.routers.health_router
@@ -6,7 +7,6 @@ import app.routers.monitor_router
 from app.dependencies import obtener_modelo
 from app.main import app as api
 from chess_predictor.config import VERSION_MODELO
-from conftest import CABECERAS, bundle_falso
 
 cliente = TestClient(api, headers=CABECERAS)
 cliente_sin_clave = TestClient(api)

@@ -11,10 +11,10 @@ import html
 
 import chess
 import chess.svg
+import gateway
 import pandas as pd
 import streamlit as st
 
-import gateway
 from chess_predictor.config import NUMERO_DE_JUGADAS as N
 
 EJEMPLOS = {
