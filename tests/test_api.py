@@ -38,9 +38,10 @@ def modelo_real():
 
 
 def test_health():
+    """Público y siempre 200. Los detalles de /health están en test_monitor.py."""
     respuesta = cliente_sin_clave.get("/health")
     assert respuesta.status_code == 200
-    assert respuesta.json() == {"status": "ok"}
+    assert respuesta.json()["status"] in ("ok", "degradado")
 
 
 # --- 401: API key ---------------------------------------------------------------
