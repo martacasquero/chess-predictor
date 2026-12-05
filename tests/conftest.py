@@ -1,6 +1,9 @@
 """Fixtures comunes de los tests."""
+
 import numpy as np
 import pytest
+
+import chess_predictor.llm
 
 from chess_predictor.config import NUMERO_DE_JUGADAS
 from chess_predictor.schemas import EJEMPLO_PARTIDA
@@ -12,9 +15,13 @@ CABECERAS = {"X-API-Key": CLAVE_TEST}
 
 @pytest.fixture(autouse=True)
 def entorno_de_test(monkeypatch):
-    """Todos los tests usan la misma API key y la IA mock, diga lo que diga tu .env."""
+    """Todos los tests usan la misma API key y la IA mock, diga lo que diga tu .env.
+
+    Además, los reintentos de la IA no esperan, para que los tests vayan rápido.
+    """
     monkeypatch.setenv("API_KEY", CLAVE_TEST)
     monkeypatch.setenv("LLM_PROVIDER", "mock")
+    monkeypatch.setattr(chess_predictor.llm, "ESPERA_SEGUNDOS", 0)
 
 
 @pytest.fixture

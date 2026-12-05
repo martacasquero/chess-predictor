@@ -48,3 +48,93 @@ class ClienteRoto:
 def test_explain_no_rompe_si_la_ia_falla():
     texto = explain(ClienteRoto(), "e4 e5", 2, 0.5)
     assert texto == "No se ha podido generar la explicación."
+
+
+# --- Contrato, timeout y reintentos ------------------------------------------------
+
+
+def test_todos_los_clientes_cumplen_el_contrato():
+    from chess_predictor.llm import ClienteIA, HuggingFaceClient
+
+    clientes = [
+        MockClient(),
+        OllamaClient("http://x", "m"),
+        HuggingFaceClient("token", "m"),
+    ]
+    for cliente in clientes:
+        assert isinstance(cliente, ClienteIA)
+        assert isinstance(cliente.nombre, str)
+
+
+def test_un_objeto_sin_generate_no_cumple_el_contrato():
+    from chess_predictor.llm import ClienteIA
+
+    assert not isinstance(object(), ClienteIA)
+
+
+def test_huggingface_tiene_timeout():
+    from chess_predictor.llm import TIMEOUT_SEGUNDOS, HuggingFaceClient
+
+    assert HuggingFaceClient("token", "m").client.timeout == TIMEOUT_SEGUNDOS
+
+
+def test_ollama_envia_el_timeout(monkeypatch):
+    import requests
+
+    from chess_predictor.llm import TIMEOUT_SEGUNDOS
+
+    recibido = {}
+
+    class RespuestaFalsa:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"message": {"content": "hola"}}
+
+    def post_falso(url, json, timeout):
+        recibido["timeout"] = timeout
+        return RespuestaFalsa()
+
+    monkeypatch.setattr(requests, "post", post_falso)
+    assert OllamaClient("http://x", "m").generate("prompt") == "hola"
+    assert recibido["timeout"] == TIMEOUT_SEGUNDOS
+
+
+class ClienteQueFallaUnaVez:
+    """Falla en la primera llamada y funciona en la segunda."""
+
+    nombre = "inestable"
+
+    def __init__(self):
+        self.llamadas = 0
+
+    def generate(self, prompt):
+        self.llamadas += 1
+        if self.llamadas == 1:
+            raise TimeoutError("primera vez lenta")
+        return "explicación"
+
+
+def test_explain_reintenta_y_acaba_funcionando():
+    cliente = ClienteQueFallaUnaVez()
+    assert explain(cliente, "e4 e5", 2, 0.5) == "explicación"
+    assert cliente.llamadas == 2
+
+
+class ClienteQueCuenta(ClienteRoto):
+    def __init__(self):
+        self.llamadas = 0
+
+    def generate(self, prompt):
+        self.llamadas += 1
+        return super().generate(prompt)
+
+
+def test_explain_se_rinde_tras_los_reintentos():
+    cliente = ClienteQueCuenta()
+    assert (
+        explain(cliente, "e4 e5", 2, 0.5, reintentos=2)
+        == "No se ha podido generar la explicación."
+    )
+    assert cliente.llamadas == 3

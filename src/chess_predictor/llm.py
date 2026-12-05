@@ -1,12 +1,35 @@
-# Cliente de IA generativa: explica la predicción en lenguaje natural.
+"""Cliente de IA generativa: explica la predicción en lenguaje natural.
+
+Todos los clientes cumplen el mismo contrato (ClienteIA): un `nombre` y un
+método `generate(prompt) -> str`. Así son intercambiables y el resto del
+código no sabe qué proveedor hay detrás.
+"""
+
 import logging
 import os
+import time
+from typing import Protocol, runtime_checkable
 
 logger = logging.getLogger(__name__)
 
+TIMEOUT_SEGUNDOS = 60.0  # máximo que se espera a la IA en cada intento
+REINTENTOS = 1  # intentos extra si la llamada falla (2 en total)
+ESPERA_SEGUNDOS = 1.0  # pausa antes de reintentar
+MENSAJE_SIN_EXPLICACION = "No se ha podido generar la explicación."
 
-def build_prompt(moves, n, prob_blancas):
 
+@runtime_checkable
+class ClienteIA(Protocol):
+    """Contrato que cumple cualquier cliente de IA generativa."""
+
+    nombre: str
+
+    def generate(self, prompt: str) -> str:
+        """Devuelve el texto generado para `prompt`. Si falla, lanza una excepción."""
+        ...
+
+
+def build_prompt(moves: str, n: int, prob_blancas: float) -> str:
     return (
         "Eres un comentarista de ajedrez. Un modelo ha analizado "
         f"las {n} primeras medias jugadas de esta partida:\n{moves}\n\n"
@@ -16,14 +39,64 @@ def build_prompt(moves, n, prob_blancas):
 
 
 class MockClient:
-    # IA de mentira: no se conecta a nada y siempre responde lo mismo
+    """IA de mentira: no se conecta a nada y siempre responde lo mismo."""
+
     nombre = "mock"
 
-    def generate(self, prompt):
+    def generate(self, prompt: str) -> str:
         return "[MOCK] Aquí aparecería la explicación de la IA."
 
 
-def get_client():
+class HuggingFaceClient:
+    """IA real: llama a un modelo de lenguaje de Hugging Face (Inference Providers)."""
+
+    nombre = "huggingface"
+
+    def __init__(self, token: str, modelo: str, timeout: float = TIMEOUT_SEGUNDOS):
+        from huggingface_hub import InferenceClient
+
+        self.client = InferenceClient(api_key=token, timeout=timeout)
+        self.modelo = modelo
+
+    def generate(self, prompt: str) -> str:
+        respuesta = self.client.chat_completion(
+            messages=[{"role": "user", "content": prompt}],
+            model=self.modelo,
+            max_tokens=300,
+        )
+        return respuesta.choices[0].message.content
+
+
+class OllamaClient:
+    """IA real y gratuita: llama a un modelo que corre en local con Ollama.
+
+    Es el proveedor real que se usa, porque Hugging Face pide créditos de pago.
+    """
+
+    nombre = "ollama"
+
+    def __init__(self, url: str, modelo: str, timeout: float = TIMEOUT_SEGUNDOS):
+        self.url = url
+        self.modelo = modelo
+        self.timeout = timeout
+
+    def generate(self, prompt: str) -> str:
+        import requests
+
+        respuesta = requests.post(
+            f"{self.url}/api/chat",
+            json={
+                "model": self.modelo,
+                "messages": [{"role": "user", "content": prompt}],
+                "stream": False,
+            },
+            timeout=self.timeout,
+        )
+        respuesta.raise_for_status()
+        return respuesta.json()["message"]["content"]
+
+
+def get_client() -> ClienteIA:
     """Elige el cliente según la variable de entorno LLM_PROVIDER."""
     proveedor = os.getenv("LLM_PROVIDER", "mock")
 
@@ -50,56 +123,32 @@ def get_client():
     return MockClient()
 
 
-class HuggingFaceClient:
-    """IA real: llama a un modelo de lenguaje de Hugging Face."""
+def explain(
+    client: ClienteIA,
+    moves: str,
+    n: int,
+    prob_blancas: float,
+    reintentos: int = REINTENTOS,
+    espera: float | None = None,
+) -> str:
+    """Pide la explicación a la IA, con reintentos. Si todo falla, no rompe el pipeline.
 
-    nombre = "huggingface"
-
-    def __init__(self, token, modelo):
-        from huggingface_hub import InferenceClient
-
-        self.client = InferenceClient(api_key=token)
-        self.modelo = modelo
-
-    def generate(self, prompt):
-        respuesta = self.client.chat_completion(
-            messages=[{"role": "user", "content": prompt}],
-            model=self.modelo,
-            max_tokens=300,
-        )
-        return respuesta.choices[0].message.content
-
-
-class OllamaClient:
-    """IA real pero la he cambiado porque hugging face era de pago: llama a un modelo que corre en tu Mac con Ollama."""
-
-    nombre = "ollama"
-
-    def __init__(self, url, modelo):
-        self.url = url
-        self.modelo = modelo
-
-    def generate(self, prompt):
-        import requests
-
-        respuesta = requests.post(
-            f"{self.url}/api/chat",
-            json={
-                "model": self.modelo,
-                "messages": [{"role": "user", "content": prompt}],
-                "stream": False,
-            },
-            timeout=120,
-        )
-        respuesta.raise_for_status()
-        return respuesta.json()["message"]["content"]
-
-
-def explain(client, moves, n, prob_blancas):
-    """Pide la explicación a la IA. Si falla, no rompe el pipeline."""
+    Cada intento tiene el timeout del cliente. Entre intentos se espera un poco
+    más cada vez (espera, 2·espera, ...), por si el fallo era momentáneo.
+    """
+    espera = ESPERA_SEGUNDOS if espera is None else espera
     prompt = build_prompt(moves, n, prob_blancas)
-    try:
-        return client.generate(prompt)
-    except Exception as e:
-        logger.error("Error llamando a la IA: %s", e)
-        return "No se ha podido generar la explicación."
+    intentos = 1 + reintentos
+
+    for intento in range(1, intentos + 1):
+        try:
+            return client.generate(prompt)
+        except Exception as e:  # noqa: BLE001 (cualquier fallo del proveedor se reintenta)
+            logger.warning(
+                "Fallo de la IA (intento %d de %d): %s", intento, intentos, e
+            )
+            if intento < intentos:
+                time.sleep(espera * intento)
+
+    logger.error("La IA no ha respondido tras %d intentos", intentos)
+    return MENSAJE_SIN_EXPLICACION

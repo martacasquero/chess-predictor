@@ -22,7 +22,7 @@ load_dotenv()
 
 URL_POR_DEFECTO = "http://localhost:8000"
 TIMEOUT_SEGUNDOS = 10.0
-TIMEOUT_IA_SEGUNDOS = 120.0  # Ollama puede tardar en cargar el modelo la primera vez
+TIMEOUT_IA_SEGUNDOS = 150.0  # la API puede reintentar la IA (2 intentos de hasta 60 s)
 
 # Nombres que ve el usuario para cada campo que puede fallar en un 422
 ETIQUETAS = {"moves": "Jugadas", "lineas": "Líneas de log"}
