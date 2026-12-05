@@ -8,6 +8,7 @@ Configuración (variables de entorno o fichero .env):
     API_URL   URL base de la API (por defecto http://localhost:8000)
     API_KEY   clave que se envía en la cabecera X-API-Key
 """
+
 import os
 from dataclasses import dataclass, field
 from typing import Any
@@ -28,13 +29,14 @@ TIMEOUT_IA_SEGUNDOS = 150.0  # la API puede reintentar la IA (2 intentos de hast
 ETIQUETAS = {"moves": "Jugadas", "lineas": "Líneas de log"}
 
 MENSAJE_API_NO_DISPONIBLE = "No se puede conectar con la API. ¿Está arrancada?"
-MENSAJE_NO_AUTORIZADO = (
-    "El frontend no está autorizado a usar la API. Revisa que API_KEY sea la misma en los dos."
-)
+MENSAJE_NO_AUTORIZADO = "El frontend no está autorizado a usar la API. Revisa que API_KEY sea la misma en los dos."
 MENSAJE_MODELO_NO_DISPONIBLE = (
     "El modelo no está disponible en este momento. Inténtalo más tarde."
 )
 MENSAJE_ERROR_INESPERADO = "Ha ocurrido un error inesperado. Inténtalo más tarde."
+MENSAJE_URL_NO_VALIDA = (
+    "La URL de la API (API_URL) no es válida. Revisa la configuración."
+)
 
 
 @dataclass
@@ -47,8 +49,12 @@ class Respuesta:
 
 
 def url_api() -> str:
-    """URL base de la API. Se lee en cada llamada para que los tests puedan cambiarla."""
-    return os.getenv("API_URL", URL_POR_DEFECTO)
+    """URL base de la API. Se lee en cada llamada para que los tests puedan cambiarla.
+
+    Se quitan los espacios y saltos de línea de los extremos: al pegar la URL en un
+    panel de configuración es fácil que se cuele un salto de línea al final.
+    """
+    return os.getenv("API_URL", URL_POR_DEFECTO).strip()
 
 
 def crear_cliente(timeout: float = TIMEOUT_SEGUNDOS) -> httpx.Client:
@@ -58,7 +64,7 @@ def crear_cliente(timeout: float = TIMEOUT_SEGUNDOS) -> httpx.Client:
     """
     return httpx.Client(
         base_url=url_api(),
-        headers={"X-API-Key": os.getenv("API_KEY", "")},
+        headers={"X-API-Key": os.getenv("API_KEY", "").strip()},
         timeout=timeout,
     )
 
@@ -91,14 +97,14 @@ def _traducir(respuesta: httpx.Response, esquema: type[BaseModel] | None) -> Res
             datos = respuesta.json()
             if esquema is not None:
                 datos = esquema.model_validate(datos)
-        except (ValueError, ValidationError):  # JSON roto o que no cumple el contrato
+        except ValueError, ValidationError:  # JSON roto o que no cumple el contrato
             return Respuesta(ok=False, errores=[MENSAJE_ERROR_INESPERADO])
         return Respuesta(ok=True, datos=datos)
 
     if codigo == 422:
         try:
             detalle = respuesta.json()["detail"]
-        except (ValueError, KeyError, TypeError):
+        except ValueError, KeyError, TypeError:
             return Respuesta(ok=False, errores=[MENSAJE_ERROR_INESPERADO])
         return Respuesta(ok=False, errores=traducir_errores_api(detalle))
 
@@ -125,7 +131,10 @@ def _llamar(
     """
     propio = cliente is None
     if propio:
-        cliente = crear_cliente(timeout)
+        try:
+            cliente = crear_cliente(timeout)
+        except httpx.InvalidURL, ValueError:  # API_URL mal escrita: no romper la página
+            return Respuesta(ok=False, errores=[MENSAJE_URL_NO_VALIDA])
     try:
         respuesta = cliente.request(metodo, ruta, **kwargs)
     except httpx.RequestError:  # API apagada, URL mal, timeout...
@@ -146,14 +155,20 @@ def consultar_salud(cliente: httpx.Client | None = None) -> Respuesta:
 
 def predecir(moves: str, cliente: httpx.Client | None = None) -> Respuesta:
     """POST /predecir → PrediccionSalida."""
-    return _llamar("POST", "/predecir", cliente, esquema=PrediccionSalida, json={"moves": moves})
+    return _llamar(
+        "POST", "/predecir", cliente, esquema=PrediccionSalida, json={"moves": moves}
+    )
 
 
 def explicar(moves: str, cliente: httpx.Client | None = None) -> Respuesta:
     """POST /explicar → ExplicacionSalida. Con más timeout: la IA puede tardar."""
     return _llamar(
-        "POST", "/explicar", cliente,
-        esquema=ExplicacionSalida, timeout=TIMEOUT_IA_SEGUNDOS, json={"moves": moves},
+        "POST",
+        "/explicar",
+        cliente,
+        esquema=ExplicacionSalida,
+        timeout=TIMEOUT_IA_SEGUNDOS,
+        json={"moves": moves},
     )
 
 

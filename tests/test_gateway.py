@@ -4,6 +4,7 @@ Sin arrancar uvicorn: a gateway se le pasa
   - el TestClient de FastAPI, que es un httpx.Client conectado a la API real, o
   - un httpx.Client con MockTransport, que simula caídas y respuestas raras.
 """
+
 import gateway
 import httpx
 import pytest
@@ -25,7 +26,9 @@ def cliente_api():
 
 def cliente_falso(manejador) -> httpx.Client:
     """httpx.Client que no sale a la red: cada petición la responde `manejador`."""
-    return httpx.Client(base_url="http://api-falsa", transport=httpx.MockTransport(manejador))
+    return httpx.Client(
+        base_url="http://api-falsa", transport=httpx.MockTransport(manejador)
+    )
 
 
 def responder(codigo, json=None, texto=None):
@@ -33,6 +36,7 @@ def responder(codigo, json=None, texto=None):
         if texto is not None:
             return httpx.Response(codigo, text=texto)
         return httpx.Response(codigo, json=json)
+
     return manejador
 
 
@@ -57,21 +61,33 @@ def test_url_por_defecto(monkeypatch):
 
 
 def test_traducir_error_de_un_campo():
-    detalle = [{"loc": ["body", "moves"], "msg": "Value error, se requieren al menos 20 jugadas"}]
-    assert gateway.traducir_errores_api(detalle) == ["Jugadas: se requieren al menos 20 jugadas"]
+    detalle = [
+        {
+            "loc": ["body", "moves"],
+            "msg": "Value error, se requieren al menos 20 jugadas",
+        }
+    ]
+    assert gateway.traducir_errores_api(detalle) == [
+        "Jugadas: se requieren al menos 20 jugadas"
+    ]
 
 
 def test_traducir_error_de_query():
-    detalle = [{"loc": ["query", "lineas"], "msg": "Input should be greater than or equal to 1"}]
+    detalle = [
+        {
+            "loc": ["query", "lineas"],
+            "msg": "Input should be greater than or equal to 1",
+        }
+    ]
     assert gateway.traducir_errores_api(detalle) == [
         "Líneas de log: Input should be greater than or equal to 1"
     ]
 
 
 def test_traducir_error_sin_campo():
-    assert gateway.traducir_errores_api([{"loc": ["body"], "msg": "Field required"}]) == [
-        "Petición: Field required"
-    ]
+    assert gateway.traducir_errores_api(
+        [{"loc": ["body"], "msg": "Field required"}]
+    ) == ["Petición: Field required"]
 
 
 # --- Contra la API real (TestClient) -------------------------------------------------------
@@ -94,7 +110,9 @@ def test_predecir_ok(cliente_api, partida_ok):
 def test_predecir_pocas_jugadas_da_mensaje_para_el_usuario(cliente_api):
     respuesta = gateway.predecir("e4 e5 Nf3", cliente_api)
     assert not respuesta.ok
-    assert respuesta.errores == ["Jugadas: se requieren al menos 20 jugadas, se recibieron 3"]
+    assert respuesta.errores == [
+        "Jugadas: se requieren al menos 20 jugadas, se recibieron 3"
+    ]
 
 
 def test_explicar_ok(cliente_api, partida_ok):
@@ -129,7 +147,9 @@ def test_modelo_no_disponible(partida_ok, monkeypatch):
         raise FileNotFoundError("no está")
 
     monkeypatch.setattr(app.dependencies, "cargar_modelo", cargar_que_falla)
-    respuesta = gateway.predecir(partida_ok["moves"], TestClient(api, headers=CABECERAS))
+    respuesta = gateway.predecir(
+        partida_ok["moves"], TestClient(api, headers=CABECERAS)
+    )
     assert respuesta.errores == [gateway.MENSAJE_MODELO_NO_DISPONIBLE]
 
 
@@ -154,7 +174,9 @@ def test_timeout():
 
 @pytest.mark.parametrize("codigo", [404, 500, 502])
 def test_otros_codigos_dan_error_inesperado(codigo):
-    respuesta = gateway.predecir("e4 " * 20, cliente_falso(responder(codigo, {"detail": "x"})))
+    respuesta = gateway.predecir(
+        "e4 " * 20, cliente_falso(responder(codigo, {"detail": "x"}))
+    )
     assert respuesta.errores == [gateway.MENSAJE_ERROR_INESPERADO]
 
 
@@ -190,3 +212,21 @@ def test_envia_las_jugadas_como_json():
 def test_no_cierra_el_cliente_que_le_pasan(cliente_api):
     gateway.consultar_salud(cliente_api)
     assert not cliente_api.is_closed
+
+
+# --- Configuración con errores de pegado ------------------------------------------------
+
+
+def test_api_url_con_salto_de_linea_al_final(monkeypatch):
+    """Al pegar la URL en Render se coló un "\n" al final y la página se rompía."""
+    monkeypatch.setenv("API_URL", "https://mi-api.onrender.com\n")
+    monkeypatch.setenv("API_KEY", " secreta\n")
+    with gateway.crear_cliente() as cliente:
+        assert str(cliente.base_url).rstrip("/") == "https://mi-api.onrender.com"
+        assert cliente.headers["X-API-Key"] == "secreta"
+
+
+def test_api_url_invalida_da_mensaje_y_no_rompe(monkeypatch):
+    monkeypatch.setenv("API_URL", "http://[::1")  # corchete sin cerrar
+    respuesta = gateway.consultar_salud()
+    assert respuesta.errores == [gateway.MENSAJE_URL_NO_VALIDA]

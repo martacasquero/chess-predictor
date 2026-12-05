@@ -11,6 +11,8 @@ Ingesta → Procesamiento → Modelo sklearn + IA generativa → API (FastAPI) �
 - **Proyecto II:** datos, pipeline, modelo, inferencia por CLI e IA generativa (mock y real).
 - **Proyecto III:** contratos tipados, API con API key, monitorización, dashboard que consume la API y tests de punta a punta.
 
+**Pruébalo:** [dashboard](https://chess-predictor-dashboard.onrender.com) · [API](https://chess-predictor-api.onrender.com/docs) (desplegados en Render; si llevan un rato sin uso, tardan alrededor de un minuto en despertar).
+
 ## Inicio rápido
 
 ```bash
@@ -292,12 +294,14 @@ Detalles:
 
 ## Despliegue en Render
 
+**URL de despliegue:** https://chess-predictor-dashboard.onrender.com
+
 La aplicación está desplegada en [Render](https://render.com) con dos servicios web gratuitos, definidos en `render.yaml` (un *Blueprint*):
 
 | Servicio | URL |
 |---|---|
-| Dashboard | _pendiente: https://chess-predictor-dashboard.onrender.com_ |
-| API | _pendiente: https://chess-predictor-api.onrender.com/docs_ |
+| Dashboard | https://chess-predictor-dashboard.onrender.com |
+| API | https://chess-predictor-api.onrender.com/docs |
 
 Los dos usan la misma imagen del `Dockerfile`; el dashboard cambia el comando de arranque. Diferencias con Docker Compose:
 
