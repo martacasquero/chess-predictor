@@ -26,6 +26,13 @@ uv run uvicorn app.main:app --reload       # terminal 1: la API → http://local
 uv run streamlit run frontend/app.py       # terminal 2: el dashboard → http://localhost:8501
 ```
 
+Con Docker, la API y el dashboard a la vez (no hace falta tener uv ni Python):
+
+```bash
+cp .env.example .env          # pon tu propia API_KEY
+docker compose up --build     # API → http://localhost:8000/docs · dashboard → http://localhost:8501
+```
+
 Predicción por línea de comandos, sin API:
 
 ```bash
@@ -261,6 +268,45 @@ uv run streamlit run frontend/app.py       # con la API ya arrancada
 
 `frontend/gateway.py` es el único punto de contacto con la API: crea el cliente HTTP (URL, `X-API-Key` y timeout) y traduce cada respuesta (200, 401, 422, 503, API apagada o respuesta inesperada) a un mensaje para el usuario. `app.py` solo se ocupa de la presentación.
 
+## Docker
+
+El proyecto se empaqueta en **una sola imagen** (`Dockerfile`) que sirve para los dos servicios; `docker-compose.yml` la arranca dos veces con un comando distinto:
+
+| Servicio | Comando | Puerto | Notas |
+|---|---|---|---|
+| `api` | `uvicorn app.main:app` | 8000 | Tiene un *healthcheck* que llama a `/health` |
+| `frontend` | `streamlit run frontend/app.py` | 8501 | Espera a que la API esté sana y la llama en `http://api:8000` |
+
+```bash
+cp .env.example .env          # API_KEY propia; LLM_PROVIDER=mock u ollama
+docker compose up --build     # arrancar (Ctrl + C para parar)
+docker compose down           # borrar los contenedores
+```
+
+Detalles:
+
+- **La imagen:** `python:3.14-slim` + `uv`. Primero se instalan las dependencias (`uv sync --locked --no-dev`, sin pytest ni ruff) en una capa aparte, para que Docker la reutilice mientras no cambien `pyproject.toml` y `uv.lock`; después se copian el código y `models/modelo_n20.joblib`.
+- **Qué no entra** (`.dockerignore`): `.env`, `.git`, los datos, los tests, los logs y el entorno virtual. Los secretos llegan al contenedor en tiempo de ejecución con `env_file: .env`, nunca dentro de la imagen.
+- **`API_URL`:** dentro de Docker, el dashboard no encuentra la API en `localhost` (cada contenedor tiene el suyo), sino por el nombre del servicio: `http://api:8000`. Compose lo fija y sustituye al valor de `.env`.
+- **Ollama:** si `LLM_PROVIDER=ollama`, Ollama sigue corriendo en tu ordenador, fuera de Docker. La API lo encuentra en `http://host.docker.internal:11434`.
+
+## Despliegue en Render
+
+La aplicación está desplegada en [Render](https://render.com) con dos servicios web gratuitos, definidos en `render.yaml` (un *Blueprint*):
+
+| Servicio | URL |
+|---|---|
+| Dashboard | _pendiente: https://chess-predictor-dashboard.onrender.com_ |
+| API | _pendiente: https://chess-predictor-api.onrender.com/docs_ |
+
+Los dos usan la misma imagen del `Dockerfile`; el dashboard cambia el comando de arranque. Diferencias con Docker Compose:
+
+- **`API_URL` es la URL pública de la API.** En el plan gratuito, un servicio web no puede recibir tráfico por la red privada de Render, así que el dashboard llama a la API por internet (`https://...onrender.com`), igual que lo haría cualquier cliente.
+- **`API_KEY`** la genera Render para la API, y el dashboard la toma de ella (`fromService`). No está escrita en ningún archivo del repositorio.
+- **IA en modo mock:** Ollama corre en local, así que en la nube la explicación es la del mock.
+- **Arranque en frío:** los servicios gratuitos se duermen tras 15 minutos sin tráfico y tardan alrededor de un minuto en despertar. Antes de una demo, abre primero la URL de la API (`/health`) y después la del dashboard.
+- Cada `git push` a `main` vuelve a desplegar los dos servicios.
+
 ## Resultados
 
 Modelo v2 (con material), N = 20:
@@ -424,6 +470,10 @@ chess-predictor/
 ├── models/modelo_n20.joblib      # modelo v2 entrenado (N = 20)
 ├── reports/                      # métricas de cada N (metricas_n10.json … metricas_n40.json)
 ├── logs/                         # logs del pipeline y de la API (no se suben)
+├── .github/workflows/ci.yml      # integración continua (ruff + pytest)
+├── Dockerfile                    # imagen de la API y del dashboard
+├── docker-compose.yml            # arranca los dos servicios
+├── render.yaml                   # despliegue en Render (API + dashboard)
 ├── .env.example
 ├── pyproject.toml
 ├── requirements.txt
@@ -433,7 +483,6 @@ chess-predictor/
 
 ## Próximos pasos
 
-- **Empaquetado y despliegue:** imágenes Docker de la API y del dashboard.
 - **Comparación con rating:** entrenar un modelo con jugadas + rating para medir cuánto aportan las jugadas por sí mismas.
 
 ## Uso de IA en el desarrollo

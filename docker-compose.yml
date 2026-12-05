@@ -1,0 +1,33 @@
+# Arranca la API y el dashboard:   docker compose up --build
+#   API:        http://localhost:8000/docs
+#   Dashboard:  http://localhost:8501
+# Antes: cp .env.example .env y poner una API_KEY propia.
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file: .env
+    environment:
+      # Si LLM_PROVIDER=ollama, Ollama corre en tu ordenador, fuera del contenedor
+      OLLAMA_URL: http://host.docker.internal:11434
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build: .
+    command: ["streamlit", "run", "frontend/app.py", "--server.address=0.0.0.0", "--server.port=8501"]
+    ports:
+      - "8501:8501"
+    env_file: .env
+    environment:
+      # Dentro de Docker, la API no está en localhost sino en el servicio "api"
+      API_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy

@@ -1,0 +1,17 @@
+# Lo que NO se copia a la imagen
+.git
+.github
+.venv
+.env
+.vscode
+.pytest_cache
+.ruff_cache
+**/__pycache__
+**/.DS_Store
+data/
+logs/
+**/logs/
+reports/
+tests/
+*.pdf
+*.html

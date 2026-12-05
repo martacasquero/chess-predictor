@@ -1,0 +1,37 @@
+# Despliegue en Render (Blueprint): dos servicios web gratuitos con la misma imagen Docker.
+# Render → New → Blueprint → elegir este repositorio.
+services:
+  # La API (FastAPI)
+  - type: web
+    name: chess-predictor-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: PORT            # puerto en el que escucha el contenedor (CMD del Dockerfile)
+        value: "8000"
+      - key: API_KEY         # Render genera una clave aleatoria
+        generateValue: true
+      - key: LLM_PROVIDER    # en la nube no hay Ollama: la IA va en modo mock
+        value: mock
+
+  # El dashboard (Streamlit): misma imagen, otro comando
+  - type: web
+    name: chess-predictor-dashboard
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./Dockerfile
+    dockerCommand: streamlit run frontend/app.py --server.address=0.0.0.0 --server.port=8501 --server.headless=true
+    envVars:
+      - key: PORT
+        value: "8501"
+      - key: API_KEY         # la misma clave que la API
+        fromService:
+          name: chess-predictor-api
+          type: web
+          envVarKey: API_KEY
+      - key: API_URL         # URL pública de la API: Render la pide al crear el Blueprint
+        sync: false
