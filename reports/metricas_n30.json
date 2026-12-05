@@ -1,0 +1,8 @@
+{
+  "n": 30,
+  "partidas_train": 11988,
+  "partidas_test": 2997,
+  "accuracy": 0.637,
+  "f1": 0.675,
+  "accuracy_baseline": 0.517
+}

@@ -10,4 +10,4 @@ RUTA_MODELO = Path(
         "MODEL_PATH", RAIZ / "models" / f"modelo_n{NUMERO_DE_JUGADAS}.joblib"
     )
 )
-VERSION_MODELO = "1.0.0"
+VERSION_MODELO = "2.0.0"  # 2.0.0: añade las variables de material
