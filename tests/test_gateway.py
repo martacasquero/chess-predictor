@@ -1,0 +1,192 @@
+"""Tests del cliente HTTP del frontend (frontend/gateway.py).
+
+Sin arrancar uvicorn: a gateway se le pasa
+  - el TestClient de FastAPI, que es un httpx.Client conectado a la API real, o
+  - un httpx.Client con MockTransport, que simula caídas y respuestas raras.
+"""
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+import gateway
+from app.dependencies import obtener_modelo
+from app.main import app as api
+from chess_predictor.schemas import ExplicacionSalida, PrediccionSalida
+from conftest import CABECERAS, bundle_falso
+
+
+@pytest.fixture
+def cliente_api():
+    """TestClient con la API key y el modelo falso (0.8 → blancas)."""
+    api.dependency_overrides[obtener_modelo] = lambda: bundle_falso(0.8)
+    yield TestClient(api, headers=CABECERAS)
+    api.dependency_overrides.clear()
+
+
+def cliente_falso(manejador) -> httpx.Client:
+    """httpx.Client que no sale a la red: cada petición la responde `manejador`."""
+    return httpx.Client(base_url="http://api-falsa", transport=httpx.MockTransport(manejador))
+
+
+def responder(codigo, json=None, texto=None):
+    def manejador(request):
+        if texto is not None:
+            return httpx.Response(codigo, text=texto)
+        return httpx.Response(codigo, json=json)
+    return manejador
+
+
+# --- Configuración -------------------------------------------------------------------
+
+
+def test_crear_cliente_usa_la_configuracion(monkeypatch):
+    monkeypatch.setenv("API_URL", "http://mi-api:9000")
+    monkeypatch.setenv("API_KEY", "secreta")
+    with gateway.crear_cliente() as cliente:
+        assert str(cliente.base_url).rstrip("/") == "http://mi-api:9000"
+        assert cliente.headers["X-API-Key"] == "secreta"
+        assert cliente.timeout.read == gateway.TIMEOUT_SEGUNDOS
+
+
+def test_url_por_defecto(monkeypatch):
+    monkeypatch.delenv("API_URL", raising=False)
+    assert gateway.url_api() == "http://localhost:8000"
+
+
+# --- Traducción de errores 422 ------------------------------------------------------------
+
+
+def test_traducir_error_de_un_campo():
+    detalle = [{"loc": ["body", "moves"], "msg": "Value error, se requieren al menos 20 jugadas"}]
+    assert gateway.traducir_errores_api(detalle) == ["Jugadas: se requieren al menos 20 jugadas"]
+
+
+def test_traducir_error_de_query():
+    detalle = [{"loc": ["query", "lineas"], "msg": "Input should be greater than or equal to 1"}]
+    assert gateway.traducir_errores_api(detalle) == [
+        "Líneas de log: Input should be greater than or equal to 1"
+    ]
+
+
+def test_traducir_error_sin_campo():
+    assert gateway.traducir_errores_api([{"loc": ["body"], "msg": "Field required"}]) == [
+        "Petición: Field required"
+    ]
+
+
+# --- Contra la API real (TestClient) -------------------------------------------------------
+
+
+def test_salud(cliente_api):
+    respuesta = gateway.consultar_salud(cliente_api)
+    assert respuesta.ok
+    assert respuesta.datos["status"] in ("ok", "degradado")
+
+
+def test_predecir_ok(cliente_api, partida_ok):
+    respuesta = gateway.predecir(partida_ok["moves"], cliente_api)
+    assert respuesta.ok
+    assert isinstance(respuesta.datos, PrediccionSalida)
+    assert respuesta.datos.ganador == "blancas"
+    assert respuesta.datos.prob_blancas == 0.8
+
+
+def test_predecir_pocas_jugadas_da_mensaje_para_el_usuario(cliente_api):
+    respuesta = gateway.predecir("e4 e5 Nf3", cliente_api)
+    assert not respuesta.ok
+    assert respuesta.errores == ["Jugadas: se requieren al menos 20 jugadas, se recibieron 3"]
+
+
+def test_explicar_ok(cliente_api, partida_ok):
+    respuesta = gateway.explicar(partida_ok["moves"], cliente_api)
+    assert respuesta.ok
+    assert isinstance(respuesta.datos, ExplicacionSalida)
+    assert respuesta.datos.proveedor == "mock"
+
+
+def test_metricas_y_logs(cliente_api):
+    metricas = gateway.obtener_metricas(cliente_api)
+    assert metricas.ok and "peticiones_totales" in metricas.datos
+    logs = gateway.obtener_logs(5, cliente_api)
+    assert logs.ok and isinstance(logs.datos, list) and len(logs.datos) <= 5
+
+
+def test_logs_con_lineas_invalidas(cliente_api):
+    respuesta = gateway.obtener_logs(0, cliente_api)
+    assert not respuesta.ok
+    assert respuesta.errores[0].startswith("Líneas de log:")
+
+
+def test_sin_api_key_da_mensaje_de_no_autorizado(partida_ok):
+    respuesta = gateway.predecir(partida_ok["moves"], TestClient(api))
+    assert respuesta.errores == [gateway.MENSAJE_NO_AUTORIZADO]
+
+
+def test_modelo_no_disponible(partida_ok, monkeypatch):
+    import app.dependencies
+
+    def cargar_que_falla():
+        raise FileNotFoundError("no está")
+
+    monkeypatch.setattr(app.dependencies, "cargar_modelo", cargar_que_falla)
+    respuesta = gateway.predecir(partida_ok["moves"], TestClient(api, headers=CABECERAS))
+    assert respuesta.errores == [gateway.MENSAJE_MODELO_NO_DISPONIBLE]
+
+
+# --- Fallos simulados (MockTransport) ---------------------------------------------------------
+
+
+def test_api_apagada():
+    def manejador(request):
+        raise httpx.ConnectError("conexión rechazada")
+
+    respuesta = gateway.consultar_salud(cliente_falso(manejador))
+    assert respuesta.errores == [gateway.MENSAJE_API_NO_DISPONIBLE]
+
+
+def test_timeout():
+    def manejador(request):
+        raise httpx.ReadTimeout("tarda demasiado")
+
+    respuesta = gateway.explicar("e4 " * 20, cliente_falso(manejador))
+    assert respuesta.errores == [gateway.MENSAJE_API_NO_DISPONIBLE]
+
+
+@pytest.mark.parametrize("codigo", [404, 500, 502])
+def test_otros_codigos_dan_error_inesperado(codigo):
+    respuesta = gateway.predecir("e4 " * 20, cliente_falso(responder(codigo, {"detail": "x"})))
+    assert respuesta.errores == [gateway.MENSAJE_ERROR_INESPERADO]
+
+
+def test_200_que_no_cumple_el_contrato():
+    raro = responder(200, {"ganador": "empate", "prob_blancas": 7})
+    respuesta = gateway.predecir("e4 " * 20, cliente_falso(raro))
+    assert respuesta.errores == [gateway.MENSAJE_ERROR_INESPERADO]
+
+
+def test_200_que_no_es_json():
+    respuesta = gateway.consultar_salud(cliente_falso(responder(200, texto="<html>")))
+    assert respuesta.errores == [gateway.MENSAJE_ERROR_INESPERADO]
+
+
+def test_422_con_formato_raro():
+    respuesta = gateway.predecir("e4", cliente_falso(responder(422, {"otra_cosa": 1})))
+    assert respuesta.errores == [gateway.MENSAJE_ERROR_INESPERADO]
+
+
+def test_envia_las_jugadas_como_json():
+    recibido = {}
+
+    def manejador(request):
+        recibido["ruta"] = request.url.path
+        recibido["cuerpo"] = request.content
+        return httpx.Response(401)
+
+    gateway.predecir("e4 e5", cliente_falso(manejador))
+    assert recibido["ruta"] == "/predecir"
+    assert recibido["cuerpo"] == b'{"moves":"e4 e5"}'
+
+
+def test_no_cierra_el_cliente_que_le_pasan(cliente_api):
+    gateway.consultar_salud(cliente_api)
+    assert not cliente_api.is_closed

@@ -1,0 +1,167 @@
+"""Puente entre el frontend y la API REST de Chess Predictor.
+
+app.py no sabe nada de HTTP: llama a estas funciones y recibe una Respuesta.
+Toda la comunicación con la API vive aquí: la URL, la API key, los timeouts y
+la traducción de cada código de estado a un mensaje para el usuario.
+
+Configuración (variables de entorno o fichero .env):
+    API_URL   URL base de la API (por defecto http://localhost:8000)
+    API_KEY   clave que se envía en la cabecera X-API-Key
+"""
+import os
+from dataclasses import dataclass, field
+from typing import Any
+
+import httpx
+from dotenv import load_dotenv
+from pydantic import BaseModel, ValidationError
+
+from chess_predictor.schemas import ExplicacionSalida, PrediccionSalida
+
+load_dotenv()
+
+URL_POR_DEFECTO = "http://localhost:8000"
+TIMEOUT_SEGUNDOS = 10.0
+TIMEOUT_IA_SEGUNDOS = 120.0  # Ollama puede tardar en cargar el modelo la primera vez
+
+# Nombres que ve el usuario para cada campo que puede fallar en un 422
+ETIQUETAS = {"moves": "Jugadas", "lineas": "Líneas de log"}
+
+MENSAJE_API_NO_DISPONIBLE = "No se puede conectar con la API. ¿Está arrancada?"
+MENSAJE_NO_AUTORIZADO = (
+    "El frontend no está autorizado a usar la API. Revisa que API_KEY sea la misma en los dos."
+)
+MENSAJE_MODELO_NO_DISPONIBLE = (
+    "El modelo no está disponible en este momento. Inténtalo más tarde."
+)
+MENSAJE_ERROR_INESPERADO = "Ha ocurrido un error inesperado. Inténtalo más tarde."
+
+
+@dataclass
+class Respuesta:
+    """Lo que recibe app.py: o unos datos, o una lista de mensajes para el usuario."""
+
+    ok: bool
+    datos: Any = None
+    errores: list[str] = field(default_factory=list)
+
+
+def url_api() -> str:
+    """URL base de la API. Se lee en cada llamada para que los tests puedan cambiarla."""
+    return os.getenv("API_URL", URL_POR_DEFECTO)
+
+
+def crear_cliente(timeout: float = TIMEOUT_SEGUNDOS) -> httpx.Client:
+    """Cliente HTTP con la URL base, la cabecera X-API-Key y un timeout.
+
+    Sin timeout, si la API se quedara colgada, la página esperaría para siempre.
+    """
+    return httpx.Client(
+        base_url=url_api(),
+        headers={"X-API-Key": os.getenv("API_KEY", "")},
+        timeout=timeout,
+    )
+
+
+def traducir_errores_api(detalle) -> list[str]:
+    """Convierte el `detail` de un 422 de FastAPI en frases para el usuario.
+
+    Cada error trae `loc` (dónde está: ["body", "moves"] o ["query", "lineas"])
+    y `msg` (qué pasa). Los errores de los validadores llevan delante
+    "Value error, ", que se quita.
+    """
+    if not isinstance(detalle, list):
+        return [str(detalle)]
+    mensajes = []
+    for error in detalle:
+        loc = error.get("loc", [])
+        campo = str(loc[1]) if len(loc) > 1 else "Petición"
+        etiqueta = ETIQUETAS.get(campo, campo)
+        mensaje = str(error.get("msg", "")).removeprefix("Value error, ")
+        mensajes.append(f"{etiqueta}: {mensaje}")
+    return mensajes
+
+
+def _traducir(respuesta: httpx.Response, esquema: type[BaseModel] | None) -> Respuesta:
+    """Traduce el código de estado de la API a una Respuesta."""
+    codigo = respuesta.status_code
+
+    if codigo == 200:
+        try:
+            datos = respuesta.json()
+            if esquema is not None:
+                datos = esquema.model_validate(datos)
+        except (ValueError, ValidationError):  # JSON roto o que no cumple el contrato
+            return Respuesta(ok=False, errores=[MENSAJE_ERROR_INESPERADO])
+        return Respuesta(ok=True, datos=datos)
+
+    if codigo == 422:
+        try:
+            detalle = respuesta.json()["detail"]
+        except (ValueError, KeyError, TypeError):
+            return Respuesta(ok=False, errores=[MENSAJE_ERROR_INESPERADO])
+        return Respuesta(ok=False, errores=traducir_errores_api(detalle))
+
+    if codigo == 401:
+        return Respuesta(ok=False, errores=[MENSAJE_NO_AUTORIZADO])
+    if codigo == 503:
+        return Respuesta(ok=False, errores=[MENSAJE_MODELO_NO_DISPONIBLE])
+    return Respuesta(ok=False, errores=[MENSAJE_ERROR_INESPERADO])
+
+
+def _llamar(
+    metodo: str,
+    ruta: str,
+    cliente: httpx.Client | None = None,
+    esquema: type[BaseModel] | None = None,
+    timeout: float = TIMEOUT_SEGUNDOS,
+    **kwargs,
+) -> Respuesta:
+    """Hace la petición y la traduce.
+
+    `cliente` permite inyectar otro cliente en los tests (el TestClient de
+    FastAPI o un httpx.Client con MockTransport). Si no se pasa, se crea uno
+    y se cierra al terminar; si se pasa, no se cierra.
+    """
+    propio = cliente is None
+    if propio:
+        cliente = crear_cliente(timeout)
+    try:
+        respuesta = cliente.request(metodo, ruta, **kwargs)
+    except httpx.RequestError:  # API apagada, URL mal, timeout...
+        return Respuesta(ok=False, errores=[MENSAJE_API_NO_DISPONIBLE])
+    finally:
+        if propio:
+            cliente.close()
+    return _traducir(respuesta, esquema)
+
+
+# --- Una función por endpoint ------------------------------------------------------
+
+
+def consultar_salud(cliente: httpx.Client | None = None) -> Respuesta:
+    """GET /health → dict con status, modelo_cargado, proveedor_ia..."""
+    return _llamar("GET", "/health", cliente)
+
+
+def predecir(moves: str, cliente: httpx.Client | None = None) -> Respuesta:
+    """POST /predecir → PrediccionSalida."""
+    return _llamar("POST", "/predecir", cliente, esquema=PrediccionSalida, json={"moves": moves})
+
+
+def explicar(moves: str, cliente: httpx.Client | None = None) -> Respuesta:
+    """POST /explicar → ExplicacionSalida. Con más timeout: la IA puede tardar."""
+    return _llamar(
+        "POST", "/explicar", cliente,
+        esquema=ExplicacionSalida, timeout=TIMEOUT_IA_SEGUNDOS, json={"moves": moves},
+    )
+
+
+def obtener_metricas(cliente: httpx.Client | None = None) -> Respuesta:
+    """GET /metricas → dict con peticiones, errores, latencia..."""
+    return _llamar("GET", "/metricas", cliente)
+
+
+def obtener_logs(lineas: int = 50, cliente: httpx.Client | None = None) -> Respuesta:
+    """GET /logs?lineas=N → lista con las últimas líneas del log de la API."""
+    return _llamar("GET", "/logs", cliente, params={"lineas": lineas})
