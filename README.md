@@ -1,5 +1,7 @@
 # Chess Predictor ♟️
 
+[![CI](https://github.com/martacasquero/chess-predictor/actions/workflows/ci.yml/badge.svg)](https://github.com/martacasquero/chess-predictor/actions/workflows/ci.yml)
+
 Predicción de **quién ganará una partida de ajedrez (blancas o negras)** a partir de sus **N primeras jugadas**, con una explicación en lenguaje natural generada por IA. El modelo se sirve con una **API FastAPI** y se usa desde un **dashboard web en Streamlit**.
 
 ```text
@@ -376,6 +378,8 @@ uv run pytest -m integration         # solo integración (1)
 
 No necesitan la API arrancada, ni Ollama, ni token: la IA va siempre en modo mock y la API se prueba en el mismo proceso con `TestClient`.
 
+**Integración continua:** en cada push a `main` y en cada pull request, GitHub Actions (`.github/workflows/ci.yml`) instala el proyecto desde cero con `uv sync --locked` y ejecuta `ruff check` y los tests. El resultado se ve en la pestaña *Actions* del repositorio y en la insignia del principio de este README.
+
 | Archivo | Tests | Qué comprueba |
 |---|---|---|
 | `test_data.py` | 5 | Carga, validación (columnas, `winner`) y limpieza (duplicados, tablas, filtro `turns`, `target`). |
@@ -429,7 +433,6 @@ chess-predictor/
 
 ## Próximos pasos
 
-- **Integración continua:** ejecutar los tests automáticamente en cada push con GitHub Actions.
 - **Empaquetado y despliegue:** imágenes Docker de la API y del dashboard.
 - **Comparación con rating:** entrenar un modelo con jugadas + rating para medir cuánto aportan las jugadas por sí mismas.
 

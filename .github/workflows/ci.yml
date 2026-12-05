@@ -1,0 +1,31 @@
+# Integración continua: en cada push a main y en cada pull request, GitHub
+# prepara una máquina limpia, instala el proyecto y pasa ruff y los tests.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  tests:
+    name: Lint y tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar el código del repositorio
+        uses: actions/checkout@v4
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Instalar Python (.python-version) y las dependencias (uv.lock)
+        run: uv sync --locked
+
+      - name: Revisar el código con ruff
+        run: uv run ruff check .
+
+      - name: Ejecutar los tests
+        run: uv run pytest -v
