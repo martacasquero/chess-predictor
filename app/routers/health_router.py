@@ -24,7 +24,7 @@ def health_check():
     return {
         "status": "ok" if modelo_cargado else "degradado",
         "version_modelo" : VERSION_MODELO,
-        "modelo_cargado" : modelo_cargado, 
         "proveedor_ia" :  cliente.nombre,
+        "modelo_cargado": modelo_cargado,
         "segundos_encendida" : round(time.time() - INICIO)
     }

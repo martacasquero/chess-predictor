@@ -1,9 +1,9 @@
-#convierte las jugadas que son txto en variables numéricas 
+# convierte las jugadas que son txto en variables numéricas
 import pandas as pd
 
 
 def contar(jugadas):
-    #Cuenta capturas, jaques, enroque, jugadas de dama y de peón.
+    # Cuenta capturas, jaques, enroque, jugadas de dama y de peón.
     return {
         "capturas": sum("x" in j for j in jugadas),
         "jaques": sum("+" in j for j in jugadas),
@@ -14,7 +14,7 @@ def contar(jugadas):
 
 
 def extraer_variables(moves, n):
-    #Variables de una partida usando solo sus n primeras jugadas
+    # Variables de una partida usando solo sus n primeras jugadas
     jugadas = moves.split()[:n]
     blancas = contar(jugadas[0::2])
     negras = contar(jugadas[1::2])
@@ -28,7 +28,6 @@ def extraer_variables(moves, n):
 
 
 def build_features(df, n):
-    #Aplica extraer_variables a todas las partidas -> tabla X para el modelo, que lo usa para aprender. 
+    # Aplica extraer_variables a todas las partidas -> tabla X para el modelo, que lo usa para aprender.
     filas = [extraer_variables(m, n) for m in df["moves"]]
     return pd.DataFrame(filas)
-

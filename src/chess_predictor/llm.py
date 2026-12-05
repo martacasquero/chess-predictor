@@ -1,10 +1,9 @@
-
-
-#Cliente de IA generativa: explica la predicción en lenguaje natural.
+# Cliente de IA generativa: explica la predicción en lenguaje natural.
 import logging
 import os
 
 logger = logging.getLogger(__name__)
+
 
 def build_prompt(moves, n, prob_blancas):
 
@@ -15,9 +14,11 @@ def build_prompt(moves, n, prob_blancas):
         "Explica en 3 frases, en español, por qué el modelo podría pensar eso."
     )
 
+
 class MockClient:
-    #IA de mentira: no se conecta a nada y siempre responde lo mismo
+    # IA de mentira: no se conecta a nada y siempre responde lo mismo
     nombre = "mock"
+
     def generate(self, prompt):
         return "[MOCK] Aquí aparecería la explicación de la IA."
 
@@ -29,7 +30,7 @@ def get_client():
     if proveedor == "mock":
         logger.info("Usando el cliente mock")
         return MockClient()
-    
+
     if proveedor == "huggingface":
         token = os.getenv("HF_TOKEN")
         if not token:
@@ -38,19 +39,22 @@ def get_client():
         modelo = os.getenv("HF_MODEL", "meta-llama/Llama-3.1-8B-Instruct")
         logger.info("Usando Hugging Face (%s)", modelo)
         return HuggingFaceClient(token, modelo)
-    
+
     if proveedor == "ollama":
         url = os.getenv("OLLAMA_URL", "http://localhost:11434")
         modelo = os.getenv("OLLAMA_MODEL", "llama3.2:3b")
         logger.info("Usando Ollama (%s)", modelo)
         return OllamaClient(url, modelo)
-    
+
     logger.warning("Proveedor '%s' desconocido: se usa el mock", proveedor)
     return MockClient()
 
+
 class HuggingFaceClient:
     """IA real: llama a un modelo de lenguaje de Hugging Face."""
+
     nombre = "huggingface"
+
     def __init__(self, token, modelo):
         from huggingface_hub import InferenceClient
 
@@ -68,7 +72,9 @@ class HuggingFaceClient:
 
 class OllamaClient:
     """IA real pero la he cambiado porque hugging face era de pago: llama a un modelo que corre en tu Mac con Ollama."""
+
     nombre = "ollama"
+
     def __init__(self, url, modelo):
         self.url = url
         self.modelo = modelo

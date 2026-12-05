@@ -1,4 +1,5 @@
 """Punto de entrada del pipeline: uv run chess-predictor <comando>."""
+
 import argparse
 import logging
 import os
@@ -9,6 +10,7 @@ from chess_predictor.train import train
 from dotenv import load_dotenv
 
 from chess_predictor.llm import explain, get_client
+
 logger = logging.getLogger("chess_predictor")
 
 
@@ -23,7 +25,9 @@ def setup_logging():
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Predice quién gana una partida de ajedrez")
+    parser = argparse.ArgumentParser(
+        description="Predice quién gana una partida de ajedrez"
+    )
     sub = parser.add_subparsers(dest="comando", required=True)
 
     p_train = sub.add_parser("train", help="Entrena y guarda el modelo")
@@ -33,7 +37,9 @@ def main():
     p_pred = sub.add_parser("predict", help="Predice el ganador de una partida")
     p_pred.add_argument("--moves", required=True, help="Jugadas separadas por espacios")
     p_pred.add_argument("--n", type=int, default=20, help="N del modelo a usar")
-    p_pred.add_argument("--explain", action="store_true", help="Pide a la IA una explicación")
+    p_pred.add_argument(
+        "--explain", action="store_true", help="Pide a la IA una explicación"
+    )
     args = parser.parse_args()
     load_dotenv()
     setup_logging()
@@ -45,7 +51,9 @@ def main():
         elif args.comando == "predict":
             resultado = predict(load_model(model_path), [args.moves])
             fila = resultado.iloc[0]
-            print(f"Ganador previsto: {fila['ganador']} (prob. blancas = {fila['prob_blancas']})")
+            print(
+                f"Ganador previsto: {fila['ganador']} (prob. blancas = {fila['prob_blancas']})"
+            )
             if args.explain:
                 primeras = " ".join(args.moves.split()[: args.n])
                 prob = fila["prob_blancas"]

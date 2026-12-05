@@ -1,13 +1,19 @@
 """Carga y validación de los datos."""
-import logging #para logs 
-import os #para manejar rutas de archivos 
 
-import pandas as pd #para manejar dataframes 
+import logging  # para logs
+import os  # para manejar rutas de archivos
+
+import pandas as pd  # para manejar dataframes
 
 logger = logging.getLogger(__name__)
 
 COLUMNAS = ["id", "turns", "winner", "moves"]
-GANADORES = {"white", "black", "draw"} #en la limpieza voy a quitar draw y convertir white y black en 1/0
+GANADORES = {
+    "white",
+    "black",
+    "draw",
+}  # en la limpieza voy a quitar draw y convertir white y black en 1/0
+
 
 def load_raw(path):
     if not os.path.exists(path):
@@ -27,7 +33,7 @@ def validate(df):
 
 
 def clean(df, n):
-    #Deja solo las partidas útiles para predecir con las n primeras jugadas
+    # Deja solo las partidas útiles para predecir con las n primeras jugadas
     total = len(df)
 
     df = df.drop_duplicates(subset="id")

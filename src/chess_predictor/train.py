@@ -1,4 +1,5 @@
 """Entrena el modelo, lo evalúa y lo guarda."""
+
 import json
 import logging
 import os
@@ -25,7 +26,7 @@ def train(data_path, n, model_path, metrics_path):
     X = build_features(df, n)
     y = df["target"]
 
-    #2. Separar entrenamiento (80 %) y test (20 %)
+    # 2. Separar entrenamiento (80 %) y test (20 %)
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.2, random_state=42, stratify=y
     )
@@ -33,10 +34,10 @@ def train(data_path, n, model_path, metrics_path):
     # 3. Modelo de referencia: predice siempre la clase más frecuente
     baseline = DummyClassifier().fit(X_train, y_train)
 
-    #esto lo he hecho porque el modelo tonto predice la clase mas frecuentye. en el csv gana el 52% aprox las blancas. 
+    # esto lo he hecho porque el modelo tonto predice la clase mas frecuentye. en el csv gana el 52% aprox las blancas.
     # si predice 52% y el modelo predice 53%, no ha aprendido nada útil
 
-    #4. El modelo
+    # 4. El modelo
     model = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000))
     model.fit(X_train, y_train)
 
