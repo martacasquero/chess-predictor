@@ -4,9 +4,12 @@ from fastapi import Depends, HTTPException, status
 
 from chess_predictor.cargador import ModeloIncompatible, cargar_modelo
 
-MENSAJE_MODELO_NO_DISPONIBLE = "Modelo no disponible temporalmente. Intenta de nuevo más tarde."
+MENSAJE_MODELO_NO_DISPONIBLE = (
+    "Modelo no disponible temporalmente. Intenta de nuevo más tarde."
+)
 
-def obtener_modelo() :
+
+def obtener_modelo():
     """Devuelve el artefacto del modelo o responde 503 si no se puede cargar.
 
     503 (Service Unavailable) indica que el fallo es del servicio y temporal:
@@ -15,10 +18,11 @@ def obtener_modelo() :
     """
     try:
         return cargar_modelo()
-    except (FileNotFoundError, ModeloIncompatible):
+    except FileNotFoundError, ModeloIncompatible:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=MENSAJE_MODELO_NO_DISPONIBLE,
         )
+
 
 ModeloDep = Annotated[dict, Depends(obtener_modelo)]

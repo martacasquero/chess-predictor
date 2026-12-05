@@ -1,4 +1,5 @@
 """Métricas de la API, guardadas en memoria. Se reinician cada vez que arranca la API."""
+
 import time
 from collections import Counter, deque
 
@@ -6,13 +7,16 @@ from chess_predictor.config import RAIZ
 
 RUTA_LOG = RAIZ / "logs" / "api.log"
 
+
 class Metricas:
     """Cuenta las peticiones y mide cuánto tardan."""
 
     def __init__(self):
-        self.inicio = time.time()                  # hora de arranque
-        self.contador = Counter()                  # (ruta, código) -> nº de peticiones
-        self.latencias_ms = deque(maxlen=1000)     # duración de las últimas 1000 peticiones
+        self.inicio = time.time()  # hora de arranque
+        self.contador = Counter()  # (ruta, código) -> nº de peticiones
+        self.latencias_ms = deque(
+            maxlen=1000
+        )  # duración de las últimas 1000 peticiones
 
     def registrar(self, ruta: str, codigo: int, ms: float) -> None:
         """Apunta una petición. La llamará el middleware después de cada una."""
@@ -26,8 +30,14 @@ class Metricas:
             por_ruta.setdefault(ruta, {})[str(codigo)] = veces
 
         total = sum(self.contador.values())
-        errores = sum(veces for (_, codigo), veces in self.contador.items() if codigo >= 400)
-        media = sum(self.latencias_ms) / len(self.latencias_ms) if self.latencias_ms else 0.0
+        errores = sum(
+            veces for (_, codigo), veces in self.contador.items() if codigo >= 400
+        )
+        media = (
+            sum(self.latencias_ms) / len(self.latencias_ms)
+            if self.latencias_ms
+            else 0.0
+        )
 
         return {
             "peticiones_totales": total,
@@ -38,4 +48,4 @@ class Metricas:
         }
 
 
-METRICAS = Metricas()   # una sola instancia para toda la API
+METRICAS = Metricas()  # una sola instancia para toda la API

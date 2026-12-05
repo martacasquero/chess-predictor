@@ -3,6 +3,7 @@
 Los secretos NUNCA se escriben en el codigo. En local se ponen en .env (que no
 se sube al repositorio); en produccion, en variables de entorno del servidor.
 """
+
 import os
 
 from dotenv import load_dotenv

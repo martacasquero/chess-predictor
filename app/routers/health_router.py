@@ -7,7 +7,7 @@ from chess_predictor.config import VERSION_MODELO
 from chess_predictor.llm import get_client
 
 router = APIRouter(tags=["salud"])
-INICIO = time.time()          # se guarda al arrancar la API
+INICIO = time.time()  # se guarda al arrancar la API
 
 
 @router.get("/health")
@@ -16,15 +16,15 @@ def health_check():
     try:
         cargar_modelo()
         modelo_cargado = True
-    except (FileNotFoundError, ModeloIncompatible):
+    except FileNotFoundError, ModeloIncompatible:
         modelo_cargado = False
 
     cliente = get_client()
 
     return {
         "status": "ok" if modelo_cargado else "degradado",
-        "version_modelo" : VERSION_MODELO,
-        "proveedor_ia" :  cliente.nombre,
+        "version_modelo": VERSION_MODELO,
+        "proveedor_ia": cliente.nombre,
         "modelo_cargado": modelo_cargado,
-        "segundos_encendida" : round(time.time() - INICIO)
+        "segundos_encendida": round(time.time() - INICIO),
     }
