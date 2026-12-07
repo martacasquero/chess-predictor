@@ -207,10 +207,12 @@ La IA traduce la predicción a lenguaje natural, como un comentarista: recibe la
 **Robustez:**
 
 - Sin `LLM_PROVIDER`, se usa el mock: por defecto nunca se llama a un servicio externo.
-- Si el proveedor es desconocido o falta `HF_TOKEN`, se registra un aviso y se usa el mock.
+- Si el proveedor es desconocido o falta `HF_TOKEN`, se registra un aviso y se usa el mock. Además, `/health` devuelve el proveedor configurado (`proveedor_ia_configurado`) junto al que se usa de verdad (`proveedor_ia`), y el dashboard avisa si no coinciden: el cambio a mock nunca pasa en silencio.
 - **Timeout:** cada llamada a Ollama o a Hugging Face espera como máximo 60 s.
-- **Reintentos:** si la llamada falla, `explain()` lo vuelve a intentar una vez tras una pausa (2 intentos en total, para todos los proveedores). Cada fallo queda en el log.
-- Si todos los intentos fallan, se devuelve *"No se ha podido generar la explicación."*: **la predicción se muestra igualmente**.
+- **Reintentos, solo de lo transitorio:** si la IA da un timeout, un error de conexión, un 5xx o un 429 (demasiadas peticiones), se vuelve a intentar una vez tras una pausa (el doble de larga con 429). Los errores de configuración (401, 402, 403…) **no** se reintentan, porque reintentar no los arregla: falta la clave, los permisos o los créditos.
+- **Respuesta vacía:** si la IA responde sin texto, se trata como un fallo explícito, no como una explicación válida.
+- Cada intento queda en el log con el proveedor, el código HTTP, si era reintentable y `latency_ms`.
+- Si la IA no consigue responder, el CLI muestra *"No se ha podido generar la explicación."* y **la predicción se muestra igualmente**; la API responde **502** en `/explicar` (ver [API](#api-app)), y `/predecir` no se ve afectado.
 
 **Nota sobre Hugging Face:** el cliente está implementado y la llamada llega a la API, pero devuelve `402 Payment Required` porque las cuentas gratuitas ya no incluyen créditos para Inference Providers. Por eso el proveedor real utilizado es **Ollama**.
 

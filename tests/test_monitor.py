@@ -26,6 +26,7 @@ def test_health_es_publico_y_tiene_todos_los_campos():
         "version_modelo",
         "modelo_cargado",
         "proveedor_ia",
+        "proveedor_ia_configurado",
         "segundos_encendida",
     }
     assert datos["version_modelo"] == VERSION_MODELO
@@ -138,3 +139,12 @@ def test_logs_sin_archivo_devuelve_lista_vacia(monkeypatch, tmp_path):
     respuesta = cliente.get("/logs")
     assert respuesta.status_code == 200
     assert respuesta.json() == []
+
+
+def test_health_avisa_si_el_proveedor_de_ia_no_es_el_configurado(monkeypatch):
+    """LLM_PROVIDER=huggingface sin HF_TOKEN usa el mock: /health lo deja a la vista."""
+    monkeypatch.setenv("LLM_PROVIDER", "huggingface")
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    datos = cliente.get("/health").json()
+    assert datos["proveedor_ia_configurado"] == "huggingface"
+    assert datos["proveedor_ia"] == "mock"

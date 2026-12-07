@@ -127,6 +127,27 @@ class ErrorIA(Exception):
     """La IA no ha podido generar la explicación (tras los reintentos)."""
 
 
+def codigo_http(error: Exception) -> int | None:
+    """Código HTTP de un error del proveedor, si lo tiene (requests, httpx, huggingface_hub)."""
+    respuesta = getattr(error, "response", None)
+    codigo = getattr(respuesta, "status_code", None)
+    return codigo if isinstance(codigo, int) else None
+
+
+def es_transitorio(error: Exception) -> bool:
+    """¿Merece la pena reintentar?
+
+    - Sí: timeouts, errores de conexión, 5xx, 408 y 429 (el servicio está
+      saturado o caído un momento).
+    - No: el resto de 4xx (401, 402, 403, 404...). Son fallos de configuración
+      (clave, permisos, créditos, modelo): reintentar no los arregla.
+    """
+    codigo = codigo_http(error)
+    if codigo is None:
+        return True
+    return codigo >= 500 or codigo in (408, 429)
+
+
 def generar_explicacion(
     client: ClienteIA,
     moves: str,
@@ -135,11 +156,16 @@ def generar_explicacion(
     reintentos: int = REINTENTOS,
     espera: float | None = None,
 ) -> str:
-    """Pide la explicación a la IA, con reintentos. Si todo falla, lanza ErrorIA.
+    """Pide la explicación a la IA. Si no lo consigue, lanza ErrorIA.
 
-    Cada intento tiene el timeout del cliente. Entre intentos se espera un poco
-    más cada vez (espera, 2·espera, ...), por si el fallo era momentáneo.
-    Cada llamada deja en el log el proveedor y su latencia (latency_ms).
+    Política de errores:
+    - Fallo transitorio (timeout, conexión, 5xx, 429): se reintenta hasta
+      `reintentos` veces, esperando un poco más cada vez (espera, 2·espera...).
+      Con 429 (demasiadas peticiones) la espera es el doble.
+    - Fallo de configuración (401, 402, 403...): no se reintenta.
+    - Respuesta vacía: se considera un fallo y no se reintenta.
+
+    Cada intento deja en el log el proveedor y su latencia (latency_ms).
     """
     espera = ESPERA_SEGUNDOS if espera is None else espera
     prompt = build_prompt(moves, n, prob_blancas)
@@ -150,18 +176,31 @@ def generar_explicacion(
         inicio = time.perf_counter()
         try:
             texto = client.generate(prompt)
-        except Exception as e:  # noqa: BLE001 (cualquier fallo del proveedor se reintenta)
+        except Exception as e:
+            transitorio = es_transitorio(e)
             logger.warning(
-                "ia_error proveedor=%s intento=%d/%d latency_ms=%.1f error=%s",
+                "ia_error proveedor=%s intento=%d/%d latency_ms=%.1f http=%s reintentable=%s error=%s",
                 nombre,
                 intento,
                 intentos,
                 _ms_desde(inicio),
+                codigo_http(e),
+                transitorio,
                 e,
             )
+            if not transitorio:
+                raise ErrorIA(f"Error de configuración de la IA ({nombre}): {e}") from e
             if intento < intentos:
-                time.sleep(espera * intento)
+                factor = 2 if codigo_http(e) == 429 else 1
+                time.sleep(espera * intento * factor)
             continue
+
+        if not texto or not texto.strip():
+            logger.error(
+                "ia_vacia proveedor=%s intento=%d/%d", nombre, intento, intentos
+            )
+            raise ErrorIA(f"La IA ({nombre}) ha devuelto una respuesta vacía")
+
         logger.info(
             "ia_ok proveedor=%s intento=%d/%d latency_ms=%.1f",
             nombre,

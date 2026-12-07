@@ -1,8 +1,12 @@
+import pytest
+
 from chess_predictor.llm import (
+    ErrorIA,
     MockClient,
     OllamaClient,
     build_prompt,
     explain,
+    generar_explicacion,
     get_client,
 )
 
@@ -163,3 +167,88 @@ def test_generar_explicacion_registra_la_latencia(caplog):
         "ia_ok proveedor=mock" in r.getMessage() and "latency_ms=" in r.getMessage()
         for r in caplog.records
     )
+
+
+# --- Qué se reintenta y qué no -----------------------------------------------------------
+
+
+class ErrorHTTP(Exception):
+    """Error con un código HTTP, con la misma forma que los de requests, httpx o huggingface_hub."""
+
+    def __init__(self, codigo):
+        super().__init__(f"HTTP {codigo}")
+        self.response = type("Respuesta", (), {"status_code": codigo})()
+
+
+class ClienteQueFallaCon:
+    nombre = "falso"
+
+    def __init__(self, error, despues=None):
+        self.error = error
+        self.despues = despues
+        self.llamadas = 0
+
+    def generate(self, prompt):
+        self.llamadas += 1
+        if self.despues is not None and self.llamadas > 1:
+            return self.despues
+        raise self.error
+
+
+@pytest.mark.parametrize("codigo", [400, 401, 402, 403, 404])
+def test_no_se_reintentan_los_errores_de_configuracion(codigo):
+    cliente = ClienteQueFallaCon(ErrorHTTP(codigo))
+    with pytest.raises(ErrorIA, match="configuración"):
+        generar_explicacion(cliente, "e4 e5", 2, 0.5, reintentos=3)
+    assert cliente.llamadas == 1
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ErrorHTTP(500),
+        ErrorHTTP(503),
+        ErrorHTTP(429),
+        ErrorHTTP(408),
+        TimeoutError("lenta"),
+        ConnectionError("caída"),
+    ],
+)
+def test_se_reintentan_los_fallos_transitorios(error):
+    cliente = ClienteQueFallaCon(error, despues="explicación")
+    assert generar_explicacion(cliente, "e4 e5", 2, 0.5, reintentos=1) == "explicación"
+    assert cliente.llamadas == 2
+
+
+def test_un_fallo_transitorio_que_no_se_arregla_agota_los_reintentos():
+    cliente = ClienteQueFallaCon(ErrorHTTP(503))
+    with pytest.raises(ErrorIA, match="tras 3 intentos"):
+        generar_explicacion(cliente, "e4 e5", 2, 0.5, reintentos=2)
+    assert cliente.llamadas == 3
+
+
+@pytest.mark.parametrize("vacia", ["", "   ", None])
+def test_una_respuesta_vacia_falla_de_forma_explicita(vacia):
+    class ClienteVacio:
+        nombre = "vacio"
+
+        def generate(self, prompt):
+            return vacia
+
+    with pytest.raises(ErrorIA, match="vacía"):
+        generar_explicacion(ClienteVacio(), "e4 e5", 2, 0.5)
+
+
+def test_errores_reales_de_requests_se_clasifican_bien():
+    import requests
+
+    from chess_predictor.llm import es_transitorio
+
+    def error_requests(codigo):
+        respuesta = requests.Response()
+        respuesta.status_code = codigo
+        return requests.HTTPError(response=respuesta)
+
+    assert not es_transitorio(error_requests(401))
+    assert es_transitorio(error_requests(502))
+    assert es_transitorio(requests.ConnectionError("Ollama apagado"))

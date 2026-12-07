@@ -285,6 +285,12 @@ with tab_operacion:
             "Cargado" if d.get("modelo_cargado") else "No disponible",
         )
         c3.metric("IA generativa", d.get("proveedor_ia", "?"))
+        configurado = d.get("proveedor_ia_configurado")
+        if configurado and configurado != d.get("proveedor_ia"):
+            st.warning(
+                f"LLM_PROVIDER es «{configurado}», pero se está usando «{d.get('proveedor_ia')}»."
+                " Revisa la configuración de la IA (por ejemplo, falta HF_TOKEN)."
+            )
         c4.metric("Encendida", formato_duracion(d.get("segundos_encendida", 0)))
         checks = d.get("checks", {})
         if checks:

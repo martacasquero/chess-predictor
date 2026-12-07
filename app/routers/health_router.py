@@ -1,3 +1,4 @@
+import os
 import time
 
 from fastapi import APIRouter, Response, status
@@ -39,6 +40,9 @@ def health_check(response: Response):
         "checks": checks,
         "version_modelo": VERSION_MODELO,
         "proveedor_ia": cliente.nombre,
+        # El configurado en LLM_PROVIDER. Si no coincide con el real (por ejemplo,
+        # huggingface sin HF_TOKEN → mock), el dashboard lo avisa: no se silencia.
+        "proveedor_ia_configurado": os.getenv("LLM_PROVIDER", "mock"),
         "modelo_cargado": modelo_cargado,
         "segundos_encendida": round(time.time() - INICIO),
     }
