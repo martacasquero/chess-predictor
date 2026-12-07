@@ -7,6 +7,7 @@ Documentación interactiva:             http://localhost:8000/docs
 import logging
 import time
 import uuid
+from importlib.metadata import version
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
@@ -43,7 +44,7 @@ logger = logging.getLogger("chess_predictor.api")
 app = FastAPI(
     title="Chess Predictor API",
     description="Predice el ganador de una partida de ajedrez a partir de las primeras jugadas",
-    version="1.0.0",
+    version=version("chess-predictor"),  # la de pyproject.toml: una sola fuente
 )
 
 

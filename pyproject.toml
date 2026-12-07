@@ -1,6 +1,6 @@
 [project]
 name = "chess-predictor"
-version = "0.1.0"
+version = "1.0.0"
 description = "Predice quién gana una partida de ajedrez viendo solo las primeras jugadas, con API FastAPI e IA generativa que explica la predicción"
 readme = "README.md"
 authors = [

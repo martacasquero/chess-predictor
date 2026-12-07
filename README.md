@@ -334,6 +334,64 @@ Los dos usan la misma imagen del `Dockerfile`; el dashboard cambia el comando de
 - **Arranque en frío:** los servicios gratuitos se duermen tras 15 minutos sin tráfico y tardan alrededor de un minuto en despertar. Antes de una demo, abre primero la URL de la API (`/health`) y después la del dashboard.
 - Cada `git push` a `main` vuelve a desplegar los dos servicios.
 
+## Despliegue paso a paso
+
+### Versiones
+
+| Qué | Versión | Dónde se define | Dónde se ve |
+|---|---|---|---|
+| Aplicación (API + dashboard) | **1.0.0** | `version` en `pyproject.toml` | `/docs` de la API y el tag `v1.0.0` de Git |
+| Modelo | **2.0.0** (con material) | `VERSION_MODELO` en `config.py` | Campo `version` de cada predicción y `/health` |
+
+Se versionan por separado porque cambian por motivos distintos: el modelo cambia al reentrenarlo con otras variables; la aplicación, al cambiar la API o el dashboard.
+
+### 1. Build
+
+| Dónde | Cómo |
+|---|---|
+| Local | `uv sync --locked` (instala exactamente las versiones de `uv.lock`) |
+| Docker | `docker compose build` (construye la imagen del `Dockerfile`) |
+| Render | Automático en cada push a `main`: construye el `Dockerfile` |
+
+### 2. Variables de entorno
+
+Las de la tabla de [Configuración](#configuración). La única obligatoria es **`API_KEY`**.
+
+- **Local y Docker:** `cp .env.example .env` y edítalo. `.env` no se sube al repositorio.
+- **Render:** en cada servicio, pestaña **Environment**. `API_KEY` la genera Render y `API_URL` se pone a mano (sin salto de línea al final).
+
+### 3. Arranque
+
+| Dónde | Cómo |
+|---|---|
+| Local | `uv run uvicorn app.main:app` y `uv run streamlit run frontend/app.py` |
+| Docker | `docker compose up` |
+| Render | Automático tras el build; Render espera a que `/health` responda 200 antes de dar el deploy por bueno |
+
+### 4. Smoke test
+
+`scripts/smoke_test.sh` comprueba en segundos que una API arrancada funciona: `/health` con status ok, 401 sin clave, una predicción con `request_id`, 422 con una partida corta y una explicación.
+
+```bash
+API_KEY=<tu clave> scripts/smoke_test.sh                                          # local
+API_KEY=<clave de Render> scripts/smoke_test.sh https://chess-predictor-api.onrender.com
+```
+
+Termina con `OK` o con `FALLO: …` y código de salida 1. La CI lo ejecuta en cada push contra la API arrancada.
+
+### 5. Rollback
+
+- **Render:** en el servicio, página **Deploys** → un deploy anterior que funcionara → **Rollback** → *Rollback to this deploy*. Usa la imagen ya construida, así que es rápido, y desactiva los despliegues automáticos para que un push no vuelva a publicar el cambio roto. En el plan gratuito solo se conservan los dos deploys anteriores; para volver más atrás, **Manual Deploy → Deploy a specific commit** con el commit del tag.
+- **Código:** cada versión publicada tiene un tag (`v1.0.0`). Para deshacer un cambio, `git revert <commit>` y push: Render despliega la versión corregida.
+
+### Checklist de cada versión
+
+1. CI en verde (ruff, tests y smoke test).
+2. Subir la versión en `pyproject.toml` (y `VERSION_MODELO` si cambia el modelo) y crear el tag: `git tag v1.0.0 && git push --tags`.
+3. Push a `main` → Render despliega.
+4. Smoke test contra Render.
+5. Si algo falla: rollback.
+
 ## Resultados
 
 Modelo v2 (con material), N = 20:
@@ -451,7 +509,7 @@ uv run pytest -m integration         # solo integración (1)
 
 No necesitan la API arrancada, ni Ollama, ni token: la IA va siempre en modo mock y la API se prueba en el mismo proceso con `TestClient`.
 
-**Integración continua:** en cada push a `main` y en cada pull request, GitHub Actions (`.github/workflows/ci.yml`) instala el proyecto desde cero con `uv sync --locked` y ejecuta `ruff check` y los tests. El resultado se ve en la pestaña *Actions* del repositorio y en la insignia del principio de este README.
+**Integración continua:** en cada push a `main` y en cada pull request, GitHub Actions (`.github/workflows/ci.yml`) instala el proyecto desde cero con `uv sync --locked`, ejecuta `ruff check` y los tests, y arranca la API para pasarle el smoke test. El resultado se ve en la pestaña *Actions* del repositorio y en la insignia del principio de este README.
 
 | Archivo | Tests | Qué comprueba |
 |---|---|---|
@@ -497,7 +555,8 @@ chess-predictor/
 ├── models/modelo_n20.joblib      # modelo v2 entrenado (N = 20)
 ├── reports/                      # métricas de cada N (metricas_n10.json … metricas_n40.json)
 ├── logs/                         # logs del pipeline y de la API (no se suben)
-├── .github/workflows/ci.yml      # integración continua (ruff + pytest)
+├── .github/workflows/ci.yml      # integración continua (ruff, pytest y smoke test)
+├── scripts/smoke_test.sh         # comprobación rápida de una API arrancada
 ├── Dockerfile                    # imagen de la API y del dashboard
 ├── docker-compose.yml            # arranca los dos servicios
 ├── render.yaml                   # despliegue en Render (API + dashboard)
