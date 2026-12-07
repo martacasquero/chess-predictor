@@ -225,9 +225,9 @@ uv run uvicorn app.main:app --reload
 
 | Método | Ruta | API key | Qué hace | Respuestas |
 |---|---|---|---|---|
-| `GET` | `/health` | No | Estado del servicio: `ok` o `degradado`, si el modelo está cargado, proveedor de IA, versión y tiempo encendida | 200 |
+| `GET` | `/health` | No | Estado del servicio con sus *checks* (`api`, `modelo`), proveedor de IA, versión y tiempo encendida | 200 (`ok`), 503 (`degraded`) |
 | `POST` | `/predecir` | Sí | Ganador previsto y probabilidad de que ganen blancas | 200, 401, 422, 503 |
-| `POST` | `/explicar` | Sí | Predice y pide a la IA que lo explique | 200, 401, 422, 503 |
+| `POST` | `/explicar` | Sí | Predice y pide a la IA que lo explique | 200, 401, 422, 502, 503 |
 | `GET` | `/metricas` | Sí | Peticiones por ruta y código, errores, latencia media | 200, 401 |
 | `GET` | `/logs?lineas=50` | Sí | Últimas líneas de `logs/api.log` (de 1 a 500) | 200, 401, 422 |
 
@@ -241,8 +241,21 @@ curl -X POST http://localhost:8000/predecir \
 ```
 
 ```json
-{"ganador": "blancas", "prob_blancas": 0.926, "n": 20, "version": "2.0.0"}
+{"ganador": "blancas", "prob_blancas": 0.926, "n": 20, "version": "2.0.0", "request_id": "04559f75-dde1-43a8-83b3-aa08f520c48e"}
 ```
+
+**Errores.** Todos los errores propios (401, 502, 503) tienen la misma forma, sin trazas internas:
+
+```json
+{"error": "La IA no ha podido generar la explicación. Inténtalo más tarde.", "request_id": "65f73b09-904f-4917-86b7-c6e2ec51f7c1"}
+```
+
+| Código | Cuándo | Tipo de fallo |
+|---|---|---|
+| 401 | Falta la cabecera `X-API-Key` o no coincide | Configuración del cliente |
+| 422 | La entrada no cumple el contrato (pocas jugadas, campos extra…) | Entrada inválida |
+| 502 | La IA ha fallado tras los reintentos | Dependencia externa caída |
+| 503 | El modelo no se puede cargar | Servicio no disponible |
 
 **Cómo está construida:**
 
@@ -250,12 +263,22 @@ curl -X POST http://localhost:8000/predecir \
 - **API key (`app/security.py`):** cabecera `X-API-Key` comparada en tiempo constante con `API_KEY`. Si falta o no coincide → **401**. Si `API_KEY` no está configurada, se rechaza todo.
 - **Modelo como dependencia (`app/dependencies.py`):** `ModeloDep` carga el modelo una sola vez (`lru_cache` en `cargador.py`) y comprueba que su N y sus variables coinciden con las del código (así no se sirve por error un modelo v1). Si no se puede cargar → **503**. En los tests se sustituye por un modelo falso con `dependency_overrides`.
 - **`/explicar` solo recibe las jugadas:** la probabilidad la calcula la propia API, para que nadie pueda pedir a la IA que explique una probabilidad inventada.
+- **Si la IA falla, `/explicar` responde 502** (Bad Gateway: el fallo es de un servicio externo, no de la petición). El CLI, en cambio, muestra la predicción con el mensaje *"No se ha podido generar la explicación."*.
+- **`request_id`:** cada petición recibe un identificador (UUID) que se devuelve en el JSON y en la cabecera `X-Request-ID`, y que aparece en todas las líneas de log que genera. Con él se puede seguir una petición concreta en `logs/api.log`.
 
 ### Monitorización
 
-- **Middleware:** mide cada petición y la apunta en las métricas (en memoria) y en `logs/api.log`:
-  `2026-12-05 16:40:12 | INFO | chess_predictor.api | POST /predecir -> 200 (14.2 ms)`
-- **`/health`** responde siempre 200: si el modelo no carga, dice `degradado` en lugar de fallar.
+- **Middleware:** da a cada petición su `request_id`, mide cuánto tarda y la apunta en las métricas (en memoria) y en `logs/api.log`.
+- **Latencia de la IA:** cada llamada a la IA deja una línea con el proveedor, el intento y `latency_ms`. Una petición a `/explicar` con Ollama apagado se ve así en el log:
+
+  ```text
+  20:43:30 | WARNING | chess_predictor.llm | 65f73b09-… | ia_error proveedor=ollama intento=1/2 latency_ms=12.0 error=...
+  20:43:31 | WARNING | chess_predictor.llm | 65f73b09-… | ia_error proveedor=ollama intento=2/2 latency_ms=1.6 error=...
+  20:43:31 | ERROR   | chess_predictor.llm | 65f73b09-… | ia_fallo proveedor=ollama intentos=2
+  20:43:31 | INFO    | chess_predictor.api | 65f73b09-… | POST /explicar -> 502 (1019.9 ms)
+  ```
+
+- **`/health`** devuelve un check por componente (`{"api": "ok", "modelo": "ok"}`). Si alguno falla, responde **503** con `status: degraded` y dice cuál, en lugar de un "ok" vacío. Docker Compose y Render lo usan como *healthcheck*.
 - **`/metricas`** y **`/logs`** dan los datos que muestra la pestaña *Operación* del dashboard.
 
 ## Dashboard (`frontend/`)

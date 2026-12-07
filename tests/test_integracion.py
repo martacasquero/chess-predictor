@@ -19,12 +19,14 @@ def csv_pequeno(tmp_path):
     """CSV de 40 partidas inventadas, guardado en una carpeta temporal."""
     filas = []
     for i in range(40):
-        filas.append({
-            "id": f"p{i}",
-            "turns": 30,
-            "winner": "white" if i % 2 == 0 else "black",
-            "moves": JUGADAS[i % 4],
-        })
+        filas.append(
+            {
+                "id": f"p{i}",
+                "turns": 30,
+                "winner": "white" if i % 2 == 0 else "black",
+                "moves": JUGADAS[i % 4],
+            }
+        )
     ruta = tmp_path / "games.csv"
     pd.DataFrame(filas).to_csv(ruta, index=False)
     return ruta

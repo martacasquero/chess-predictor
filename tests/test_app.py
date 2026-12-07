@@ -4,6 +4,7 @@ La página se ejecuta sin navegador. gateway se sustituye por un TestClient
 conectado a la API real en el mismo proceso, así que se prueba el recorrido
 completo: interfaz → gateway → API → modelo (falso).
 """
+
 from pathlib import Path
 
 import gateway
@@ -16,7 +17,13 @@ from app.dependencies import obtener_modelo
 from app.main import app as api
 
 RUTA_APP = str(Path(__file__).resolve().parents[1] / "frontend" / "app.py")
-FUNCIONES = ["consultar_salud", "predecir", "explicar", "obtener_metricas", "obtener_logs"]
+FUNCIONES = [
+    "consultar_salud",
+    "predecir",
+    "explicar",
+    "obtener_metricas",
+    "obtener_logs",
+]
 
 
 @pytest.fixture
@@ -27,7 +34,8 @@ def pagina(monkeypatch):
     for nombre in FUNCIONES:
         original = getattr(gateway, nombre)
         monkeypatch.setattr(
-            gateway, nombre,
+            gateway,
+            nombre,
             lambda *args, _f=original, **kwargs: _f(*args, cliente=cliente, **kwargs),
         )
     yield AppTest.from_file(RUTA_APP, default_timeout=30).run()

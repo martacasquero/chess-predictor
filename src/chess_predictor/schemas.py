@@ -39,8 +39,16 @@ class PrediccionSalida(BaseModel):
     prob_blancas: float = Field(ge=0, le=1)
     n: int
     version: str
+    request_id: str | None = Field(
+        default=None,
+        description="Identificador de la petición (también en la cabecera X-Request-ID y en los logs)",
+    )
 
 
 class ExplicacionSalida(BaseModel):
     explicacion: str
     proveedor: str
+    request_id: str | None = Field(
+        default=None,
+        description="Identificador de la petición (también en la cabecera X-Request-ID y en los logs)",
+    )

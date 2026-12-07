@@ -6,10 +6,13 @@ Documentación interactiva:             http://localhost:8000/docs
 
 import logging
 import time
+import uuid
 
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.monitor import METRICAS, RUTA_LOG
+from app.monitor import METRICAS, REQUEST_ID, RUTA_LOG, FiltroRequestId
 from app.routers import (
     explicacion_router,
     health_router,
@@ -24,12 +27,15 @@ logger_paquete = logging.getLogger(
 )  # padre de todos los loggers del proyecto
 logger_paquete.setLevel(logging.INFO)
 if not logger_paquete.handlers:  # evita duplicarlos si se importa dos veces
-    formato = logging.Formatter("%(asctime)s | %(levelname)s | %(name)s | %(message)s")
+    formato = logging.Formatter(
+        "%(asctime)s | %(levelname)s | %(name)s | %(request_id)s | %(message)s"
+    )
     for handler in (
         logging.StreamHandler(),
         logging.FileHandler(RUTA_LOG, encoding="utf-8"),
     ):
         handler.setFormatter(formato)
+        handler.addFilter(FiltroRequestId())
         logger_paquete.addHandler(handler)
 logger = logging.getLogger("chess_predictor.api")
 
@@ -43,7 +49,11 @@ app = FastAPI(
 
 @app.middleware("http")
 async def medir_peticiones(request: Request, call_next):
-    """Se ejecuta en TODAS las peticiones: mide cuánto tardan y las apunta."""
+    """Se ejecuta en TODAS las peticiones: les da un request_id, mide cuánto
+    tardan y las apunta en las métricas y en el log."""
+    request_id = str(uuid.uuid4())
+    token = REQUEST_ID.set(request_id)
+    request.state.request_id = request_id
     inicio = time.perf_counter()
     try:
         respuesta = await call_next(request)  # aquí se ejecuta el endpoint
@@ -57,7 +67,19 @@ async def medir_peticiones(request: Request, call_next):
         logger.info(
             "%s %s -> %d (%.1f ms)", request.method, request.url.path, codigo, ms
         )
+        REQUEST_ID.reset(token)
+    respuesta.headers["X-Request-ID"] = request_id
     return respuesta
+
+
+@app.exception_handler(StarletteHTTPException)
+async def error_http(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    """Errores 401, 404, 502, 503...: {"error": ..., "request_id": ...}, sin trazas."""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": exc.detail, "request_id": REQUEST_ID.get()},
+        headers=getattr(exc, "headers", None),
+    )
 
 
 app.include_router(health_router.router)

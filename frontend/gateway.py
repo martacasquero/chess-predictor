@@ -34,6 +34,10 @@ MENSAJE_MODELO_NO_DISPONIBLE = (
     "El modelo no está disponible en este momento. Inténtalo más tarde."
 )
 MENSAJE_ERROR_INESPERADO = "Ha ocurrido un error inesperado. Inténtalo más tarde."
+MENSAJE_IA_NO_DISPONIBLE = (
+    "La IA no ha podido generar la explicación. La predicción sigue siendo válida;"
+    " inténtalo más tarde."
+)
 MENSAJE_URL_NO_VALIDA = (
     "La URL de la API (API_URL) no es válida. Revisa la configuración."
 )
@@ -88,11 +92,15 @@ def traducir_errores_api(detalle) -> list[str]:
     return mensajes
 
 
-def _traducir(respuesta: httpx.Response, esquema: type[BaseModel] | None) -> Respuesta:
+def _traducir(
+    respuesta: httpx.Response,
+    esquema: type[BaseModel] | None,
+    codigos_ok: tuple[int, ...] = (200,),
+) -> Respuesta:
     """Traduce el código de estado de la API a una Respuesta."""
     codigo = respuesta.status_code
 
-    if codigo == 200:
+    if codigo in codigos_ok:
         try:
             datos = respuesta.json()
             if esquema is not None:
@@ -110,6 +118,8 @@ def _traducir(respuesta: httpx.Response, esquema: type[BaseModel] | None) -> Res
 
     if codigo == 401:
         return Respuesta(ok=False, errores=[MENSAJE_NO_AUTORIZADO])
+    if codigo == 502:
+        return Respuesta(ok=False, errores=[MENSAJE_IA_NO_DISPONIBLE])
     if codigo == 503:
         return Respuesta(ok=False, errores=[MENSAJE_MODELO_NO_DISPONIBLE])
     return Respuesta(ok=False, errores=[MENSAJE_ERROR_INESPERADO])
@@ -121,6 +131,7 @@ def _llamar(
     cliente: httpx.Client | None = None,
     esquema: type[BaseModel] | None = None,
     timeout: float = TIMEOUT_SEGUNDOS,
+    codigos_ok: tuple[int, ...] = (200,),
     **kwargs,
 ) -> Respuesta:
     """Hace la petición y la traduce.
@@ -142,15 +153,19 @@ def _llamar(
     finally:
         if propio:
             cliente.close()
-    return _traducir(respuesta, esquema)
+    return _traducir(respuesta, esquema, codigos_ok)
 
 
 # --- Una función por endpoint ------------------------------------------------------
 
 
 def consultar_salud(cliente: httpx.Client | None = None) -> Respuesta:
-    """GET /health → dict con status, modelo_cargado, proveedor_ia..."""
-    return _llamar("GET", "/health", cliente)
+    """GET /health → dict con status, checks, proveedor_ia...
+
+    Un 503 de /health no es un error de conexión: la API responde, pero está
+    degradada (por ejemplo, sin modelo). Se devuelven sus datos igualmente.
+    """
+    return _llamar("GET", "/health", cliente, codigos_ok=(200, 503))
 
 
 def predecir(moves: str, cliente: httpx.Client | None = None) -> Respuesta:

@@ -1,4 +1,5 @@
 """Tests de la monitorización: GET /health, GET /metricas, GET /logs y el middleware."""
+
 from conftest import CABECERAS, bundle_falso
 from fastapi.testclient import TestClient
 
@@ -20,7 +21,12 @@ def test_health_es_publico_y_tiene_todos_los_campos():
     assert respuesta.status_code == 200
     datos = respuesta.json()
     assert set(datos) == {
-        "status", "version_modelo", "modelo_cargado", "proveedor_ia", "segundos_encendida"
+        "status",
+        "checks",
+        "version_modelo",
+        "modelo_cargado",
+        "proveedor_ia",
+        "segundos_encendida",
     }
     assert datos["version_modelo"] == VERSION_MODELO
     assert datos["proveedor_ia"] == "mock"
@@ -28,21 +34,28 @@ def test_health_es_publico_y_tiene_todos_los_campos():
 
 
 def test_health_ok_si_el_modelo_carga(monkeypatch):
-    monkeypatch.setattr(app.routers.health_router, "cargar_modelo", lambda: bundle_falso())
-    datos = cliente.get("/health").json()
+    monkeypatch.setattr(
+        app.routers.health_router, "cargar_modelo", lambda: bundle_falso()
+    )
+    respuesta = cliente.get("/health")
+    assert respuesta.status_code == 200
+    datos = respuesta.json()
     assert datos["status"] == "ok"
+    assert datos["checks"] == {"api": "ok", "modelo": "ok"}
     assert datos["modelo_cargado"] is True
 
 
 def test_health_degradado_si_el_modelo_no_carga(monkeypatch):
-    """Sin modelo, /health NO falla: responde 200 y avisa de que está degradado."""
+    """Sin modelo, /health responde 503 con status "degraded" y dice qué check falla."""
+
     def cargar_que_falla():
         raise FileNotFoundError("no está")
 
     monkeypatch.setattr(app.routers.health_router, "cargar_modelo", cargar_que_falla)
     respuesta = cliente.get("/health")
-    assert respuesta.status_code == 200
-    assert respuesta.json()["status"] == "degradado"
+    assert respuesta.status_code == 503
+    assert respuesta.json()["status"] == "degraded"
+    assert respuesta.json()["checks"] == {"api": "ok", "modelo": "error"}
     assert respuesta.json()["modelo_cargado"] is False
 
 
@@ -64,7 +77,11 @@ def contar(metricas, ruta, codigo):
 def test_metricas_tiene_la_forma_esperada():
     datos = cliente.get("/metricas").json()
     assert set(datos) == {
-        "peticiones_totales", "errores", "por_ruta", "latencia_media_ms", "segundos_encendida"
+        "peticiones_totales",
+        "errores",
+        "por_ruta",
+        "latencia_media_ms",
+        "segundos_encendida",
     }
 
 
@@ -73,15 +90,18 @@ def test_el_middleware_cuenta_cada_peticion_con_su_codigo(partida_ok):
 
     api.dependency_overrides[obtener_modelo] = lambda: bundle_falso()
     try:
-        cliente.post("/predecir", json=partida_ok)                # 200
-        cliente.post("/predecir", json={"moves": "e4"})           # 422
-        cliente_sin_clave.post("/predecir", json=partida_ok)      # 401
+        cliente.post("/predecir", json=partida_ok)  # 200
+        cliente.post("/predecir", json={"moves": "e4"})  # 422
+        cliente_sin_clave.post("/predecir", json=partida_ok)  # 401
     finally:
         api.dependency_overrides.clear()
 
     despues = cliente.get("/metricas").json()
     for codigo in (200, 422, 401):
-        assert contar(despues, "/predecir", codigo) == contar(antes, "/predecir", codigo) + 1
+        assert (
+            contar(despues, "/predecir", codigo)
+            == contar(antes, "/predecir", codigo) + 1
+        )
     # las 3 de /predecir + el GET /metricas de "antes"
     assert despues["peticiones_totales"] == antes["peticiones_totales"] + 4
     assert despues["errores"] == antes["errores"] + 2
@@ -112,7 +132,9 @@ def test_logs_valida_el_numero_de_lineas():
 
 
 def test_logs_sin_archivo_devuelve_lista_vacia(monkeypatch, tmp_path):
-    monkeypatch.setattr(app.routers.monitor_router, "RUTA_LOG", tmp_path / "no_existe.log")
+    monkeypatch.setattr(
+        app.routers.monitor_router, "RUTA_LOG", tmp_path / "no_existe.log"
+    )
     respuesta = cliente.get("/logs")
     assert respuesta.status_code == 200
     assert respuesta.json() == []

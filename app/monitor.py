@@ -1,11 +1,26 @@
 """Métricas de la API, guardadas en memoria. Se reinician cada vez que arranca la API."""
 
+import logging
 import time
 from collections import Counter, deque
+from contextvars import ContextVar
 
 from chess_predictor.config import RAIZ
 
 RUTA_LOG = RAIZ / "logs" / "api.log"
+
+# request_id de la petición en curso. El middleware lo fija al empezar cada
+# petición, y así cualquier línea de log que se escriba mientras tanto
+# (en la API, en la inferencia o en el cliente de IA) lleva el mismo id.
+REQUEST_ID: ContextVar[str] = ContextVar("request_id", default="-")
+
+
+class FiltroRequestId(logging.Filter):
+    """Añade el request_id actual a cada línea de log (%(request_id)s)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.request_id = REQUEST_ID.get()
+        return True
 
 
 class Metricas:

@@ -7,12 +7,14 @@ from chess_predictor.load_data import clean, load_raw, validate
 @pytest.fixture
 def partidas():
     """Un mini-dataset de 4 partidas inventadas para los tests."""
-    return pd.DataFrame({
-        "id": ["a", "b", "c", "a"],
-        "turns": [30, 30, 5, 30],
-        "winner": ["white", "black", "white", "white"],
-        "moves": ["e4 e5", "d4 d5", "e4 e5", "e4 e5"],
-    })
+    return pd.DataFrame(
+        {
+            "id": ["a", "b", "c", "a"],
+            "turns": [30, 30, 5, 30],
+            "winner": ["white", "black", "white", "white"],
+            "moves": ["e4 e5", "d4 d5", "e4 e5", "e4 e5"],
+        }
+    )
 
 
 def test_validate_ok(partidas):

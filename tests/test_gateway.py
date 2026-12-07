@@ -96,7 +96,7 @@ def test_traducir_error_sin_campo():
 def test_salud(cliente_api):
     respuesta = gateway.consultar_salud(cliente_api)
     assert respuesta.ok
-    assert respuesta.datos["status"] in ("ok", "degradado")
+    assert respuesta.datos["status"] in ("ok", "degraded")
 
 
 def test_predecir_ok(cliente_api, partida_ok):
@@ -172,7 +172,7 @@ def test_timeout():
     assert respuesta.errores == [gateway.MENSAJE_API_NO_DISPONIBLE]
 
 
-@pytest.mark.parametrize("codigo", [404, 500, 502])
+@pytest.mark.parametrize("codigo", [404, 500, 504])
 def test_otros_codigos_dan_error_inesperado(codigo):
     respuesta = gateway.predecir(
         "e4 " * 20, cliente_falso(responder(codigo, {"detail": "x"}))
@@ -230,3 +230,27 @@ def test_api_url_invalida_da_mensaje_y_no_rompe(monkeypatch):
     monkeypatch.setenv("API_URL", "http://[::1")  # corchete sin cerrar
     respuesta = gateway.consultar_salud()
     assert respuesta.errores == [gateway.MENSAJE_URL_NO_VALIDA]
+
+
+# --- Errores nuevos: 502 de la IA y /health degradado ------------------------------------
+
+
+def test_502_de_la_ia_da_su_propio_mensaje():
+    falso = cliente_falso(responder(502, {"error": "x", "request_id": "abc"}))
+    respuesta = gateway.explicar("e4 " * 20, falso)
+    assert respuesta.errores == [gateway.MENSAJE_IA_NO_DISPONIBLE]
+
+
+def test_health_degradado_devuelve_los_datos():
+    """/health con 503 no es "API caída": la API responde y dice qué falla."""
+    cuerpo = {"status": "degraded", "checks": {"api": "ok", "modelo": "error"}}
+    respuesta = gateway.consultar_salud(cliente_falso(responder(503, cuerpo)))
+    assert respuesta.ok
+    assert respuesta.datos["status"] == "degraded"
+
+
+def test_503_en_predecir_sigue_siendo_modelo_no_disponible():
+    respuesta = gateway.predecir(
+        "e4 " * 20, cliente_falso(responder(503, {"error": "x"}))
+    )
+    assert respuesta.errores == [gateway.MENSAJE_MODELO_NO_DISPONIBLE]

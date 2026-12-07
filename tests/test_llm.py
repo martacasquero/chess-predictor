@@ -138,3 +138,28 @@ def test_explain_se_rinde_tras_los_reintentos():
         == "No se ha podido generar la explicación."
     )
     assert cliente.llamadas == 3
+
+
+# --- Error tipado y latencia -------------------------------------------------------------
+
+
+def test_generar_explicacion_lanza_error_ia_si_todo_falla():
+    import pytest
+
+    from chess_predictor.llm import ErrorIA, generar_explicacion
+
+    with pytest.raises(ErrorIA):
+        generar_explicacion(ClienteRoto(), "e4 e5", 2, 0.5)
+
+
+def test_generar_explicacion_registra_la_latencia(caplog):
+    import logging
+
+    from chess_predictor.llm import generar_explicacion
+
+    with caplog.at_level(logging.INFO, logger="chess_predictor.llm"):
+        generar_explicacion(MockClient(), "e4 e5", 2, 0.5)
+    assert any(
+        "ia_ok proveedor=mock" in r.getMessage() and "latency_ms=" in r.getMessage()
+        for r in caplog.records
+    )

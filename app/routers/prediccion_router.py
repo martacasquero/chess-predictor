@@ -1,5 +1,5 @@
 # endpoint POST /predict  (con API key)
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from app.dependencies import ModeloDep
 from app.security import verificar_api_key
@@ -17,7 +17,9 @@ router = APIRouter(dependencies=[Depends(verificar_api_key)])
         401: {"description": "API key incorrecta o ausente"},
     },
 )
-def prediccion(entrada: PartidaEntrada, bundle: ModeloDep) -> PrediccionSalida:
+def prediccion(
+    entrada: PartidaEntrada, bundle: ModeloDep, request: Request
+) -> PrediccionSalida:
     """Endpoint para predecir una partida de ajedrez
 
     estas son las posibles respuestas:
@@ -27,4 +29,5 @@ def prediccion(entrada: PartidaEntrada, bundle: ModeloDep) -> PrediccionSalida:
     3. 503 El modelo ha fallado
     4.  401 Falta la api key
     """
-    return predecir(entrada, bundle)
+    salida = predecir(entrada, bundle)
+    return salida.model_copy(update={"request_id": request.state.request_id})

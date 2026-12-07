@@ -286,6 +286,15 @@ with tab_operacion:
         )
         c3.metric("IA generativa", d.get("proveedor_ia", "?"))
         c4.metric("Encendida", formato_duracion(d.get("segundos_encendida", 0)))
+        checks = d.get("checks", {})
+        if checks:
+            st.caption(
+                "Checks: "
+                + " · ".join(
+                    f"{'✅' if valor == 'ok' else '❌'} {nombre}"
+                    for nombre, valor in checks.items()
+                )
+            )
 
         st.markdown("### Métricas")
         metricas = gateway.obtener_metricas()

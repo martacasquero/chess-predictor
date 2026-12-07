@@ -123,6 +123,62 @@ def get_client() -> ClienteIA:
     return MockClient()
 
 
+class ErrorIA(Exception):
+    """La IA no ha podido generar la explicación (tras los reintentos)."""
+
+
+def generar_explicacion(
+    client: ClienteIA,
+    moves: str,
+    n: int,
+    prob_blancas: float,
+    reintentos: int = REINTENTOS,
+    espera: float | None = None,
+) -> str:
+    """Pide la explicación a la IA, con reintentos. Si todo falla, lanza ErrorIA.
+
+    Cada intento tiene el timeout del cliente. Entre intentos se espera un poco
+    más cada vez (espera, 2·espera, ...), por si el fallo era momentáneo.
+    Cada llamada deja en el log el proveedor y su latencia (latency_ms).
+    """
+    espera = ESPERA_SEGUNDOS if espera is None else espera
+    prompt = build_prompt(moves, n, prob_blancas)
+    intentos = 1 + reintentos
+    nombre = getattr(client, "nombre", type(client).__name__)
+
+    for intento in range(1, intentos + 1):
+        inicio = time.perf_counter()
+        try:
+            texto = client.generate(prompt)
+        except Exception as e:  # noqa: BLE001 (cualquier fallo del proveedor se reintenta)
+            logger.warning(
+                "ia_error proveedor=%s intento=%d/%d latency_ms=%.1f error=%s",
+                nombre,
+                intento,
+                intentos,
+                _ms_desde(inicio),
+                e,
+            )
+            if intento < intentos:
+                time.sleep(espera * intento)
+            continue
+        logger.info(
+            "ia_ok proveedor=%s intento=%d/%d latency_ms=%.1f",
+            nombre,
+            intento,
+            intentos,
+            _ms_desde(inicio),
+        )
+        return texto
+
+    logger.error("ia_fallo proveedor=%s intentos=%d", nombre, intentos)
+    raise ErrorIA(f"La IA ({nombre}) no ha respondido tras {intentos} intentos")
+
+
+def _ms_desde(inicio: float) -> float:
+    return (time.perf_counter() - inicio) * 1000
+
+
 def explain(
     client: ClienteIA,
     moves: str,
@@ -131,24 +187,9 @@ def explain(
     reintentos: int = REINTENTOS,
     espera: float | None = None,
 ) -> str:
-    """Pide la explicación a la IA, con reintentos. Si todo falla, no rompe el pipeline.
-
-    Cada intento tiene el timeout del cliente. Entre intentos se espera un poco
-    más cada vez (espera, 2·espera, ...), por si el fallo era momentáneo.
-    """
-    espera = ESPERA_SEGUNDOS if espera is None else espera
-    prompt = build_prompt(moves, n, prob_blancas)
-    intentos = 1 + reintentos
-
-    for intento in range(1, intentos + 1):
-        try:
-            return client.generate(prompt)
-        except Exception as e:  # noqa: BLE001 (cualquier fallo del proveedor se reintenta)
-            logger.warning(
-                "Fallo de la IA (intento %d de %d): %s", intento, intentos, e
-            )
-            if intento < intentos:
-                time.sleep(espera * intento)
-
-    logger.error("La IA no ha respondido tras %d intentos", intentos)
-    return MENSAJE_SIN_EXPLICACION
+    """Como generar_explicacion, pero si la IA falla devuelve un texto en vez de
+    lanzar un error. Lo usa el CLI: la predicción se muestra igualmente."""
+    try:
+        return generar_explicacion(client, moves, n, prob_blancas, reintentos, espera)
+    except ErrorIA:
+        return MENSAJE_SIN_EXPLICACION
