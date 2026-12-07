@@ -34,7 +34,13 @@ jobs:
         env:
           API_KEY: clave-de-ci
           LLM_PROVIDER: mock
+        # La API se arranca con el uvicorn del entorno (.venv) y no con "uv run":
+        # "uv run" bloquea la caché de uv mientras el proceso sigue vivo, y el paso
+        # final de setup-uv (limpiar la caché) se quedaría esperando hasta fallar.
+        # Al terminar, se para el servidor.
         run: |
-          uv run uvicorn app.main:app --port 8000 &
+          .venv/bin/uvicorn app.main:app --port 8000 &
+          PID=$!
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:8000/health && break; sleep 1; done
           scripts/smoke_test.sh http://127.0.0.1:8000
+          kill $PID
