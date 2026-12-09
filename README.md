@@ -18,7 +18,7 @@ Ingesta → Procesamiento → Modelo sklearn + IA generativa → API (FastAPI) �
 ```bash
 uv sync                      # instalar dependencias
 cp .env.example .env         # configuración: pon tu propia API_KEY (la IA va en modo mock por defecto)
-uv run pytest                # ejecutar los tests (134)
+uv run pytest                # ejecutar los tests (139)
 ```
 
 Arrancar la aplicación (dos terminales, desde la raíz del proyecto):
@@ -229,13 +229,14 @@ uv run uvicorn app.main:app --reload
 |---|---|---|---|---|
 | `GET` | `/health` | No | Estado del servicio con sus *checks* (`api`, `modelo`), proveedor de IA, versión y tiempo encendida | 200 (`ok`), 503 (`degraded`) |
 | `POST` | `/predecir` | Sí | Ganador previsto y probabilidad de que ganen blancas | 200, 401, 422, 503 |
-| `POST` | `/explicar` | Sí | Predice y pide a la IA que lo explique | 200, 401, 422, 502, 503 |
+| `POST` | `/explicar` | Sí | Predice y pide a la IA que lo explique | 200, 401, 422, 502, 503, 504 |
 | `GET` | `/metricas` | Sí | Peticiones por ruta y código, errores, latencia media | 200, 401 |
 | `GET` | `/logs?lineas=50` | Sí | Últimas líneas de `logs/api.log` (de 1 a 500) | 200, 401, 422 |
 
-Ejemplo:
+Ejemplos (cambia `<tu API_KEY>` por la de tu `.env`):
 
 ```bash
+# 1. Predicción
 curl -X POST http://localhost:8000/predecir \
   -H "Content-Type: application/json" \
   -H "X-API-Key: <tu API_KEY>" \
@@ -246,18 +247,34 @@ curl -X POST http://localhost:8000/predecir \
 {"ganador": "blancas", "prob_blancas": 0.926, "n": 20, "version": "2.0.0", "request_id": "04559f75-dde1-43a8-83b3-aa08f520c48e"}
 ```
 
-**Errores.** Todos los errores propios (401, 502, 503) tienen la misma forma, sin trazas internas:
-
-```json
-{"error": "La IA no ha podido generar la explicación. Inténtalo más tarde.", "request_id": "65f73b09-904f-4917-86b7-c6e2ec51f7c1"}
+```bash
+# 2. Explicación con IA (con LLM_PROVIDER=mock responde un texto fijo)
+curl -X POST http://localhost:8000/explicar \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: <tu API_KEY>" \
+  -d '{"moves": "e4 e5 Nf3 Nf6 d4 d6 dxe5 dxe5 Qxd8+ Kxd8 Nxe5 Be7 Nxf7+ Ke8 Nxh8 Bb4+ Bd2 Nd5 exd5 Bd6"}'
 ```
 
-| Código | Cuándo | Tipo de fallo |
-|---|---|---|
-| 401 | Falta la cabecera `X-API-Key` o no coincide | Configuración del cliente |
-| 422 | La entrada no cumple el contrato (pocas jugadas, campos extra…) | Entrada inválida |
-| 502 | La IA ha fallado tras los reintentos | Dependencia externa caída |
-| 503 | El modelo no se puede cargar | Servicio no disponible |
+```json
+{"explicacion": "[MOCK] Aquí aparecería la explicación de la IA.", "proveedor": "mock", "request_id": "..."}
+```
+
+**Errores.** Todos los errores tienen la misma forma y ninguno devuelve trazas internas. Se traducen en un único sitio, `app/errores.py`, a partir de excepciones propias (`ErrorIA`, `TimeoutIA`) y de las de FastAPI:
+
+```json
+{"error": "La IA no ha podido generar la explicación. Inténtalo más tarde.", "code": "upstream_error", "request_id": "3b758c9b-7d87-4771-84c0-9ac588b21164"}
+```
+
+| Código | `code` | Cuándo | Quién falla | Nivel en el log |
+|---|---|---|---|---|
+| 401 | `unauthorized` | Falta la cabecera `X-API-Key` o no coincide | El cliente | WARNING |
+| 422 | `invalid_input` | La entrada no cumple el contrato (pocas jugadas, campos extra…). Incluye `detail` con el motivo de cada campo | El cliente | WARNING |
+| 500 | `internal_error` | Un fallo no previsto del propio código (la traza va al log, no al cliente) | Este servicio | ERROR |
+| 502 | `upstream_error` | La IA ha fallado tras los reintentos | Servicio externo | ERROR |
+| 503 | `model_unavailable` | El modelo no se puede cargar | Este servicio | ERROR |
+| 504 | `upstream_timeout` | La IA no ha respondido a tiempo | Servicio externo | ERROR |
+
+Para la entrada inválida se usa siempre **422**, el código de validación de FastAPI, en lugar de 400.
 
 **Cómo está construida:**
 
@@ -265,12 +282,12 @@ curl -X POST http://localhost:8000/predecir \
 - **API key (`app/security.py`):** cabecera `X-API-Key` comparada en tiempo constante con `API_KEY`. Si falta o no coincide → **401**. Si `API_KEY` no está configurada, se rechaza todo.
 - **Modelo como dependencia (`app/dependencies.py`):** `ModeloDep` carga el modelo una sola vez (`lru_cache` en `cargador.py`) y comprueba que su N y sus variables coinciden con las del código (así no se sirve por error un modelo v1). Si no se puede cargar → **503**. En los tests se sustituye por un modelo falso con `dependency_overrides`.
 - **`/explicar` solo recibe las jugadas:** la probabilidad la calcula la propia API, para que nadie pueda pedir a la IA que explique una probabilidad inventada.
-- **Si la IA falla, `/explicar` responde 502** (Bad Gateway: el fallo es de un servicio externo, no de la petición). El CLI, en cambio, muestra la predicción con el mensaje *"No se ha podido generar la explicación."*.
+- **Si la IA falla, `/explicar` responde 502** (Bad Gateway: el fallo es de un servicio externo, no de la petición), **o 504 si no ha respondido a tiempo**. El CLI, en cambio, muestra la predicción con el mensaje *"No se ha podido generar la explicación."*.
 - **`request_id`:** cada petición recibe un identificador (UUID) que se devuelve en el JSON y en la cabecera `X-Request-ID`, y que aparece en todas las líneas de log que genera. Con él se puede seguir una petición concreta en `logs/api.log`.
 
 ### Monitorización
 
-- **Middleware:** da a cada petición su `request_id`, mide cuánto tarda y la apunta en las métricas (en memoria) y en `logs/api.log`.
+- **Middleware:** da a cada petición su `request_id`, mide cuánto tarda y la apunta en las métricas (en memoria) y en `logs/api.log`, con el nivel según el resultado: INFO (2xx), WARNING (4xx, error del cliente) o ERROR (5xx).
 - **Latencia de la IA:** cada llamada a la IA deja una línea con el proveedor, el intento y `latency_ms`. Una petición a `/explicar` con Ollama apagado se ve así en el log:
 
   ```text
@@ -280,7 +297,9 @@ curl -X POST http://localhost:8000/predecir \
   20:43:31 | INFO    | chess_predictor.api | 65f73b09-… | POST /explicar -> 502 (1019.9 ms)
   ```
 
-- **`/health`** devuelve un check por componente (`{"api": "ok", "modelo": "ok"}`). Si alguno falla, responde **503** con `status: degraded` y dice cuál, en lugar de un "ok" vacío. Docker Compose y Render lo usan como *healthcheck*.
+- **`/health`** devuelve un check por componente (`{"api": "ok", "modelo": "ok"}`). Si alguno falla, responde **503** con `status: degraded` y dice cuál, en lugar de un "ok" vacío. Docker Compose y Render lo usan como *healthcheck*. No llama a la IA: solo comprueba qué proveedor está configurado.
+
+  **Por qué 503 y no 200 + `degraded`.** El material de despliegue recomienda responder 200 con `degraded` y reservar el 503 para cuando la instancia no pueda servir de ninguna forma, porque con 503 Render no manda tráfico a la versión nueva. Aquí el único check que puede fallar es el modelo, y sin modelo la API no puede hacer su función (predecir), así que preferimos que Render **no publique** un deploy sin modelo y siga sirviendo el anterior.
 - **`/metricas`** y **`/logs`** dan los datos que muestra la pestaña *Operación* del dashboard.
 
 ## Dashboard (`frontend/`)
@@ -342,7 +361,7 @@ Los dos usan la misma imagen del `Dockerfile`; el dashboard cambia el comando de
 
 | Qué | Versión | Dónde se define | Dónde se ve |
 |---|---|---|---|
-| Aplicación (API + dashboard) | **1.0.0** | `version` en `pyproject.toml` | `/docs` de la API y el tag `v1.0.0` de Git |
+| Aplicación (API + dashboard) | **1.1.0** | `version` en `pyproject.toml` | `/docs` de la API y los tags de Git (`v1.0.0`, `v1.1.0`) |
 | Modelo | **2.0.0** (con material) | `VERSION_MODELO` en `config.py` | Campo `version` de cada predicción y `/health` |
 
 Se versionan por separado porque cambian por motivos distintos: el modelo cambia al reentrenarlo con otras variables; la aplicación, al cambiar la API o el dashboard.
@@ -384,12 +403,12 @@ Termina con `OK` o con `FALLO: …` y código de salida 1. La CI lo ejecuta en c
 ### 5. Rollback
 
 - **Render:** en el servicio, página **Deploys** → un deploy anterior que funcionara → **Rollback** → *Rollback to this deploy*. Usa la imagen ya construida, así que es rápido, y desactiva los despliegues automáticos para que un push no vuelva a publicar el cambio roto. En el plan gratuito solo se conservan los dos deploys anteriores; para volver más atrás, **Manual Deploy → Deploy a specific commit** con el commit del tag.
-- **Código:** cada versión publicada tiene un tag (`v1.0.0`). Para deshacer un cambio, `git revert <commit>` y push: Render despliega la versión corregida.
+- **Código:** cada versión publicada tiene un tag (`v1.0.0`, `v1.1.0`; ver `RELEASE.md`). Para deshacer un cambio, `git revert <commit>` y push: Render despliega la versión corregida.
 
 ### Checklist de cada versión
 
 1. CI en verde (ruff, tests y smoke test).
-2. Subir la versión en `pyproject.toml` (y `VERSION_MODELO` si cambia el modelo) y crear el tag: `git tag v1.0.0 && git push --tags`.
+2. Subir la versión en `pyproject.toml` (y `VERSION_MODELO` si cambia el modelo) y crear el tag: `git tag v1.1.0 && git push --tags`.
 3. Push a `main` → Render despliega.
 4. Smoke test contra Render.
 5. Si algo falla: rollback.
@@ -505,8 +524,8 @@ Opciones: `--moves` (jugadas separadas por espacios, obligatorio), `--n` (N del 
 ## Tests
 
 ```bash
-uv run pytest                        # todos (134)
-uv run pytest -m "not integration"   # sin el de integración (133)
+uv run pytest                        # todos (139)
+uv run pytest -m "not integration"   # sin el de integración (138)
 uv run pytest -m integration         # solo integración (1)
 ```
 
@@ -519,9 +538,9 @@ No necesitan la API arrancada, ni Ollama, ni token: la IA va siempre en modo moc
 | `test_data.py` | 5 | Carga, validación (columnas, `winner`) y limpieza (duplicados, tablas, filtro `turns`, `target`). |
 | `test_features.py` | 9 | Variables de una partida contada a mano, **test anti-leakage** (solo se usan las N primeras jugadas) y material: 39 al empezar, una dama vale más que un peón, jugadas no válidas. |
 | `test_cargador.py` | 4 | El cargador rechaza un modelo con otra N o sin las variables de material, y el modelo versionado es compatible. |
-| `test_llm.py` | 31 | Elección del cliente según `LLM_PROVIDER`, contrato `ClienteIA`, timeouts, qué se reintenta (5xx, 429, timeouts) y qué no (401, 402, 403…), respuesta vacía, error tipado `ErrorIA` y `latency_ms` en el log. |
+| `test_llm.py` | 32 | Elección del cliente según `LLM_PROVIDER`, contrato `ClienteIA`, timeouts, qué se reintenta (5xx, 429, timeouts) y qué no (401, 402, 403…), respuesta vacía, errores tipados `ErrorIA` y `TimeoutIA` y `latency_ms` en el log. |
 | `test_integracion.py` | 1 | Entrenar → guardar → cargar → predecir, con un CSV pequeño de 40 partidas en una carpeta temporal. |
-| `test_api.py` | 37 | `/predecir` y `/explicar`: 200 (con modelo falso y con el real), 401, 422 (pocas jugadas, campos extra, tipos), 502 si falla la IA (sin trazas), 503 (modelo inexistente o incompatible), `request_id` en el JSON, en la cabecera, en los errores y en los logs, que la API key se comprueba antes que los datos y que `/docs` documenta todos los códigos. |
+| `test_api.py` | 41 | `/predecir` y `/explicar`: 200 (con modelo falso y con el real), 401, 422 (pocas jugadas, campos extra, tipos), 502 si falla la IA y 504 si no responde a tiempo (sin trazas), 500 limpio ante un bug propio, 503 (modelo inexistente o incompatible), misma forma `error`/`code`/`request_id` en todos los errores, los errores del cliente como WARNING en el log, `request_id` en el JSON, en la cabecera, en los errores y en los logs, que la API key se comprueba antes que los datos y que `/docs` documenta todos los códigos. |
 | `test_monitor.py` | 11 | `/health` (200 `ok` y 503 `degraded`, con sus checks, y aviso si el proveedor de IA no es el configurado), `/metricas`, `/logs` y que el middleware cuenta cada petición con su código. |
 | `test_gateway.py` | 31 | Cliente HTTP del dashboard contra la API real y con `MockTransport`: API apagada, timeout, 500, 502 de la IA, `/health` degradado, JSON que no cumple el contrato, `API_URL` con un salto de línea o mal escrita, y espera a que la API despierte. |
 | `test_app.py` | 5 | La página de Streamlit con `AppTest`: carga, predice, explica, muestra los errores de la API y no se rompe si la API está apagada. |
@@ -553,7 +572,7 @@ chess-predictor/
 │   ├── predict.py                # carga del modelo e inferencia
 │   ├── llm.py                    # clientes de IA generativa (mock, Ollama, Hugging Face)
 │   └── cli.py                    # comando chess-predictor (train / predict)
-├── tests/                        # 134 tests
+├── tests/                        # 139 tests
 ├── data/raw/games.csv
 ├── models/modelo_n20.joblib      # modelo v2 entrenado (N = 20)
 ├── reports/                      # métricas de cada N (metricas_n10.json … metricas_n40.json)
@@ -566,6 +585,7 @@ chess-predictor/
 ├── .env.example
 ├── pyproject.toml
 ├── requirements.txt
+├── RELEASE.md                    # versiones, problemas conocidos y guion de la demo
 ├── AI_USAGE.md
 └── README.md
 ```

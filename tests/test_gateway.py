@@ -172,7 +172,7 @@ def test_timeout():
     assert respuesta.errores == [gateway.MENSAJE_API_NO_DISPONIBLE]
 
 
-@pytest.mark.parametrize("codigo", [404, 500, 504])
+@pytest.mark.parametrize("codigo", [404, 500])
 def test_otros_codigos_dan_error_inesperado(codigo):
     respuesta = gateway.predecir(
         "e4 " * 20, cliente_falso(responder(codigo, {"detail": "x"}))
@@ -295,3 +295,10 @@ def test_esperar_api_no_espera_si_la_api_responde_con_error():
     respuesta = gateway.esperar_api(max_segundos=60, cliente=cliente_falso(manejador))
     assert respuesta.errores == [gateway.MENSAJE_NO_AUTORIZADO]
     assert llamadas["n"] == 1
+
+
+def test_504_de_la_ia_tambien_da_el_mensaje_de_la_ia():
+    respuesta = gateway.explicar(
+        "e4 " * 20, cliente_falso(responder(504, {"error": "x"}))
+    )
+    assert respuesta.errores == [gateway.MENSAJE_IA_NO_DISPONIBLE]

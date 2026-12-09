@@ -10,8 +10,12 @@ from fastapi.testclient import TestClient
 import app.dependencies
 import chess_predictor.inference
 from app.dependencies import obtener_modelo
+from app.errores import (
+    MENSAJE_ERROR_INTERNO,
+    MENSAJE_IA_NO_DISPONIBLE,
+    MENSAJE_IA_TIMEOUT,
+)
 from app.main import app as api
-from app.routers.explicacion_router import MENSAJE_IA_NO_DISPONIBLE
 from chess_predictor.cargador import ModeloIncompatible
 from chess_predictor.config import RUTA_MODELO, VERSION_MODELO
 
@@ -139,9 +143,72 @@ def test_explicar_si_la_ia_falla_responde_502(modelo_falso, partida_ok, monkeypa
     assert respuesta.status_code == 502
     assert respuesta.json() == {
         "error": MENSAJE_IA_NO_DISPONIBLE,
+        "code": "upstream_error",
         "request_id": respuesta.headers["X-Request-ID"],
     }
     assert "Traceback" not in respuesta.text and "ConnectionError" not in respuesta.text
+
+
+class ClienteLento:
+    """IA que nunca responde a tiempo."""
+
+    nombre = "lenta"
+
+    def generate(self, prompt):
+        raise TimeoutError("la IA tarda demasiado")
+
+
+def test_explicar_si_la_ia_no_responde_a_tiempo_responde_504(
+    modelo_falso, partida_ok, monkeypatch
+):
+    monkeypatch.setattr(chess_predictor.inference, "get_client", ClienteLento)
+    respuesta = cliente.post("/explicar", json=partida_ok)
+    assert respuesta.status_code == 504
+    assert respuesta.json()["error"] == MENSAJE_IA_TIMEOUT
+    assert respuesta.json()["code"] == "upstream_timeout"
+
+
+def test_un_bug_propio_da_500_sin_trazas_y_con_request_id(partida_ok, monkeypatch):
+    """Error no previsto: 500 limpio al cliente; la traza solo en el log."""
+    import app.routers.prediccion_router
+
+    def predecir_roto(entrada, bundle):
+        raise RuntimeError("detalle interno que no debe salir")
+
+    api.dependency_overrides[obtener_modelo] = lambda: bundle_falso()
+    monkeypatch.setattr(app.routers.prediccion_router, "predecir", predecir_roto)
+    try:
+        respuesta = TestClient(
+            api, headers=CABECERAS, raise_server_exceptions=False
+        ).post("/predecir", json=partida_ok)
+    finally:
+        api.dependency_overrides.clear()
+    assert respuesta.status_code == 500
+    datos = respuesta.json()
+    assert datos["error"] == MENSAJE_ERROR_INTERNO
+    assert datos["code"] == "internal_error"
+    assert datos["request_id"] not in ("", "-")
+    assert "detalle interno" not in respuesta.text and "Traceback" not in respuesta.text
+
+
+def test_todos_los_errores_tienen_la_misma_forma(partida_ok):
+    """401 y 422 también llevan error, code y request_id."""
+    sin_clave = cliente_sin_clave.post("/predecir", json=partida_ok).json()
+    invalida = cliente.post("/predecir", json={"moves": "e4"}).json()
+    assert sin_clave["code"] == "unauthorized" and sin_clave["request_id"]
+    assert invalida["code"] == "invalid_input" and invalida["request_id"]
+    assert "20" in invalida["detail"][0]["msg"]  # el motivo, campo a campo
+
+
+def test_los_errores_del_cliente_se_loguean_como_warning(partida_ok):
+    request_id = cliente_sin_clave.post("/predecir", json=partida_ok).json()[
+        "request_id"
+    ]
+    lineas = cliente.get("/logs", params={"lineas": 50}).json()
+    linea = next(
+        linea for linea in lineas if request_id in linea and "/predecir" in linea
+    )
+    assert "| WARNING |" in linea and "-> 401" in linea
 
 
 # --- request_id ---------------------------------------------------------------------

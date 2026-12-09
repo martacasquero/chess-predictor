@@ -119,7 +119,7 @@ def _traducir(
 
     if codigo == 401:
         return Respuesta(ok=False, errores=[MENSAJE_NO_AUTORIZADO])
-    if codigo == 502:
+    if codigo in (502, 504):  # la IA ha fallado o no ha respondido a tiempo
         return Respuesta(ok=False, errores=[MENSAJE_IA_NO_DISPONIBLE])
     if codigo == 503:
         return Respuesta(ok=False, errores=[MENSAJE_MODELO_NO_DISPONIBLE])

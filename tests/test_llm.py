@@ -252,3 +252,15 @@ def test_errores_reales_de_requests_se_clasifican_bien():
     assert not es_transitorio(error_requests(401))
     assert es_transitorio(error_requests(502))
     assert es_transitorio(requests.ConnectionError("Ollama apagado"))
+
+
+def test_un_timeout_acaba_en_timeout_ia():
+    import requests
+
+    from chess_predictor.llm import TimeoutIA, es_timeout
+
+    assert es_timeout(requests.ReadTimeout())
+    assert es_timeout(TimeoutError())
+    assert not es_timeout(ConnectionError())
+    with pytest.raises(TimeoutIA):
+        generar_explicacion(ClienteQueFallaCon(TimeoutError("lenta")), "e4 e5", 2, 0.5)

@@ -10,9 +10,8 @@ import uuid
 from importlib.metadata import version
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.errores import registrar_manejadores
 from app.monitor import METRICAS, REQUEST_ID, RUTA_LOG, FiltroRequestId
 from app.routers import (
     explicacion_router,
@@ -65,22 +64,22 @@ async def medir_peticiones(request: Request, call_next):
     finally:
         ms = (time.perf_counter() - inicio) * 1000
         METRICAS.registrar(request.url.path, codigo, ms)
-        logger.info(
-            "%s %s -> %d (%.1f ms)", request.method, request.url.path, codigo, ms
+        # 2xx → INFO · 4xx (error del cliente) → WARNING · 5xx (nuestro o de la IA) → ERROR
+        if codigo >= 500:
+            nivel = logging.ERROR
+        elif codigo >= 400:
+            nivel = logging.WARNING
+        else:
+            nivel = logging.INFO
+        logger.log(
+            nivel, "%s %s -> %d (%.1f ms)", request.method, request.url.path, codigo, ms
         )
         REQUEST_ID.reset(token)
     respuesta.headers["X-Request-ID"] = request_id
     return respuesta
 
 
-@app.exception_handler(StarletteHTTPException)
-async def error_http(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-    """Errores 401, 404, 502, 503...: {"error": ..., "request_id": ...}, sin trazas."""
-    return JSONResponse(
-        status_code=exc.status_code,
-        content={"error": exc.detail, "request_id": REQUEST_ID.get()},
-        headers=getattr(exc, "headers", None),
-    )
+registrar_manejadores(app)  # app/errores.py: cada excepción → su respuesta HTTP
 
 
 app.include_router(health_router.router)

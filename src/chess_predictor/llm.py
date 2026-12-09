@@ -127,6 +127,15 @@ class ErrorIA(Exception):
     """La IA no ha podido generar la explicación (tras los reintentos)."""
 
 
+class TimeoutIA(ErrorIA):
+    """La IA no ha respondido a tiempo (el último intento acabó en timeout)."""
+
+
+def es_timeout(error: Exception) -> bool:
+    """¿El error es un timeout? Vale para TimeoutError, requests, httpx y huggingface_hub."""
+    return any("timeout" in clase.__name__.lower() for clase in type(error).__mro__)
+
+
 def codigo_http(error: Exception) -> int | None:
     """Código HTTP de un error del proveedor, si lo tiene (requests, httpx, huggingface_hub)."""
     respuesta = getattr(error, "response", None)
@@ -159,6 +168,7 @@ def generar_explicacion(
     """Pide la explicación a la IA. Si no lo consigue, lanza ErrorIA.
 
     Política de errores:
+    - Si el último intento acaba en timeout, se lanza TimeoutIA (la API responde 504).
     - Fallo transitorio (timeout, conexión, 5xx, 429): se reintenta hasta
       `reintentos` veces, esperando un poco más cada vez (espera, 2·espera...).
       Con 429 (demasiadas peticiones) la espera es el doble.
@@ -172,11 +182,14 @@ def generar_explicacion(
     intentos = 1 + reintentos
     nombre = getattr(client, "nombre", type(client).__name__)
 
+    ultimo_error: Exception | None = None
+
     for intento in range(1, intentos + 1):
         inicio = time.perf_counter()
         try:
             texto = client.generate(prompt)
         except Exception as e:
+            ultimo_error = e
             transitorio = es_transitorio(e)
             logger.warning(
                 "ia_error proveedor=%s intento=%d/%d latency_ms=%.1f http=%s reintentable=%s error=%s",
@@ -211,6 +224,10 @@ def generar_explicacion(
         return texto
 
     logger.error("ia_fallo proveedor=%s intentos=%d", nombre, intentos)
+    if ultimo_error is not None and es_timeout(ultimo_error):
+        raise TimeoutIA(
+            f"La IA ({nombre}) no ha respondido a tiempo tras {intentos} intentos"
+        )
     raise ErrorIA(f"La IA ({nombre}) no ha respondido tras {intentos} intentos")
 
 
