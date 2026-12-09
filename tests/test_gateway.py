@@ -254,3 +254,44 @@ def test_503_en_predecir_sigue_siendo_modelo_no_disponible():
         "e4 " * 20, cliente_falso(responder(503, {"error": "x"}))
     )
     assert respuesta.errores == [gateway.MENSAJE_MODELO_NO_DISPONIBLE]
+
+
+# --- Arranque en frío (Render) ------------------------------------------------------------
+
+
+def test_esperar_api_reintenta_hasta_que_despierta(monkeypatch):
+    monkeypatch.setattr(gateway.time, "sleep", lambda segundos: None)
+    llamadas = {"n": 0}
+
+    def manejador(request):
+        llamadas["n"] += 1
+        if llamadas["n"] < 3:
+            raise httpx.ConnectError("dormida")
+        return httpx.Response(200, json={"status": "ok"})
+
+    respuesta = gateway.esperar_api(
+        max_segundos=60, pausa=1, cliente=cliente_falso(manejador)
+    )
+    assert respuesta.ok
+    assert llamadas["n"] == 3
+
+
+def test_esperar_api_se_rinde_al_pasar_el_limite():
+    def manejador(request):
+        raise httpx.ConnectError("apagada")
+
+    respuesta = gateway.esperar_api(max_segundos=0, cliente=cliente_falso(manejador))
+    assert respuesta.errores == [gateway.MENSAJE_API_NO_DISPONIBLE]
+
+
+def test_esperar_api_no_espera_si_la_api_responde_con_error():
+    """Un 401 no es "dormida": se devuelve enseguida."""
+    llamadas = {"n": 0}
+
+    def manejador(request):
+        llamadas["n"] += 1
+        return httpx.Response(401, json={"error": "x"})
+
+    respuesta = gateway.esperar_api(max_segundos=60, cliente=cliente_falso(manejador))
+    assert respuesta.errores == [gateway.MENSAJE_NO_AUTORIZADO]
+    assert llamadas["n"] == 1

@@ -18,7 +18,7 @@ Ingesta → Procesamiento → Modelo sklearn + IA generativa → API (FastAPI) �
 ```bash
 uv sync                      # instalar dependencias
 cp .env.example .env         # configuración: pon tu propia API_KEY (la IA va en modo mock por defecto)
-uv run pytest                # ejecutar los tests (102)
+uv run pytest                # ejecutar los tests (134)
 ```
 
 Arrancar la aplicación (dos terminales, desde la raíz del proyecto):
@@ -333,7 +333,7 @@ Los dos usan la misma imagen del `Dockerfile`; el dashboard cambia el comando de
 - **`API_URL` es la URL pública de la API.** En el plan gratuito, un servicio web no puede recibir tráfico por la red privada de Render, así que el dashboard llama a la API por internet (`https://...onrender.com`), igual que lo haría cualquier cliente.
 - **`API_KEY`** la genera Render para la API, y el dashboard la toma de ella (`fromService`). No está escrita en ningún archivo del repositorio.
 - **IA en modo mock:** Ollama corre en local, así que en la nube la explicación es la del mock.
-- **Arranque en frío:** los servicios gratuitos se duermen tras 15 minutos sin tráfico y tardan alrededor de un minuto en despertar. Antes de una demo, abre primero la URL de la API (`/health`) y después la del dashboard.
+- **Arranque en frío:** los servicios gratuitos se duermen tras 15 minutos sin tráfico y tardan alrededor de un minuto en despertar. Al abrirse, el dashboard espera a la API (hasta `API_ESPERA_SEGUNDOS`, 90 por defecto) mostrando "Conectando con la API…", en lugar de dar un error. Aun así, antes de una demo conviene abrir primero la URL de la API (`/health`) y después la del dashboard.
 - Cada `git push` a `main` vuelve a desplegar los dos servicios.
 
 ## Despliegue paso a paso
@@ -457,6 +457,7 @@ cp .env.example .env
 |---|---|---|
 | `API_KEY` | _(vacío)_ | Clave que exige la API en la cabecera `X-API-Key` y que envía el dashboard. **Sin ella, la API rechaza todas las peticiones protegidas.** |
 | `API_URL` | `http://localhost:8000` | Dirección de la API que usa el dashboard |
+| `API_ESPERA_SEGUNDOS` | `90` | Cuánto espera el dashboard, al abrirse, a que la API despierte (arranque en frío de Render) |
 | `MODEL_PATH` | `models/modelo_n20.joblib` | Modelo que sirve la API |
 | `LLM_PROVIDER` | `mock` | `mock`, `ollama` o `huggingface` |
 | `OLLAMA_URL` | `http://localhost:11434` | Dirección del servidor de Ollama |
@@ -504,25 +505,25 @@ Opciones: `--moves` (jugadas separadas por espacios, obligatorio), `--n` (N del 
 ## Tests
 
 ```bash
-uv run pytest                        # todos (102)
-uv run pytest -m "not integration"   # sin el de integración (101)
+uv run pytest                        # todos (134)
+uv run pytest -m "not integration"   # sin el de integración (133)
 uv run pytest -m integration         # solo integración (1)
 ```
 
 No necesitan la API arrancada, ni Ollama, ni token: la IA va siempre en modo mock y la API se prueba en el mismo proceso con `TestClient`.
 
-**Integración continua:** en cada push a `main` y en cada pull request, GitHub Actions (`.github/workflows/ci.yml`) instala el proyecto desde cero con `uv sync --locked`, ejecuta `ruff check` y los tests, y arranca la API para pasarle el smoke test. El resultado se ve en la pestaña *Actions* del repositorio y en la insignia del principio de este README.
+**Integración continua:** en cada push a `main` y en cada pull request, GitHub Actions (`.github/workflows/ci.yml`) instala el proyecto desde cero con `uv sync --locked`, ejecuta `ruff check`, `ruff format --check` y los tests, y arranca la API para pasarle el smoke test. El resultado se ve en la pestaña *Actions* del repositorio y en la insignia del principio de este README.
 
 | Archivo | Tests | Qué comprueba |
 |---|---|---|
 | `test_data.py` | 5 | Carga, validación (columnas, `winner`) y limpieza (duplicados, tablas, filtro `turns`, `target`). |
 | `test_features.py` | 9 | Variables de una partida contada a mano, **test anti-leakage** (solo se usan las N primeras jugadas) y material: 39 al empezar, una dama vale más que un peón, jugadas no válidas. |
 | `test_cargador.py` | 4 | El cargador rechaza un modelo con otra N o sin las variables de material, y el modelo versionado es compatible. |
-| `test_llm.py` | 13 | Elección del cliente según `LLM_PROVIDER`, que todos cumplen el contrato `ClienteIA`, timeouts, reintentos y que un fallo de la IA no rompe nada. |
+| `test_llm.py` | 31 | Elección del cliente según `LLM_PROVIDER`, contrato `ClienteIA`, timeouts, qué se reintenta (5xx, 429, timeouts) y qué no (401, 402, 403…), respuesta vacía, error tipado `ErrorIA` y `latency_ms` en el log. |
 | `test_integracion.py` | 1 | Entrenar → guardar → cargar → predecir, con un CSV pequeño de 40 partidas en una carpeta temporal. |
-| `test_api.py` | 32 | `/predecir` y `/explicar`: 200 (con modelo falso y con el real), 401, 422 (pocas jugadas, campos extra, tipos), 503 (modelo inexistente o incompatible), que la API key se comprueba antes que los datos y que `/docs` documenta todos los códigos. |
-| `test_monitor.py` | 10 | `/health` (`ok` y `degradado`), `/metricas`, `/logs` y que el middleware cuenta cada petición con su código. |
-| `test_gateway.py` | 23 | Cliente HTTP del dashboard contra la API real y con `MockTransport` (API apagada, timeout, 500, JSON que no cumple el contrato). |
+| `test_api.py` | 37 | `/predecir` y `/explicar`: 200 (con modelo falso y con el real), 401, 422 (pocas jugadas, campos extra, tipos), 502 si falla la IA (sin trazas), 503 (modelo inexistente o incompatible), `request_id` en el JSON, en la cabecera, en los errores y en los logs, que la API key se comprueba antes que los datos y que `/docs` documenta todos los códigos. |
+| `test_monitor.py` | 11 | `/health` (200 `ok` y 503 `degraded`, con sus checks, y aviso si el proveedor de IA no es el configurado), `/metricas`, `/logs` y que el middleware cuenta cada petición con su código. |
+| `test_gateway.py` | 31 | Cliente HTTP del dashboard contra la API real y con `MockTransport`: API apagada, timeout, 500, 502 de la IA, `/health` degradado, JSON que no cumple el contrato, `API_URL` con un salto de línea o mal escrita, y espera a que la API despierte. |
 | `test_app.py` | 5 | La página de Streamlit con `AppTest`: carga, predice, explica, muestra los errores de la API y no se rompe si la API está apagada. |
 
 Fixtures comunes en `tests/conftest.py`: API key de test, IA en modo mock y un modelo falso con la misma forma que el real.
@@ -552,7 +553,7 @@ chess-predictor/
 │   ├── predict.py                # carga del modelo e inferencia
 │   ├── llm.py                    # clientes de IA generativa (mock, Ollama, Hugging Face)
 │   └── cli.py                    # comando chess-predictor (train / predict)
-├── tests/                        # 102 tests
+├── tests/                        # 134 tests
 ├── data/raw/games.csv
 ├── models/modelo_n20.joblib      # modelo v2 entrenado (N = 20)
 ├── reports/                      # métricas de cada N (metricas_n10.json … metricas_n40.json)

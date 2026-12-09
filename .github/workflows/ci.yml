@@ -25,7 +25,9 @@ jobs:
         run: uv sync --locked
 
       - name: Revisar el código con ruff
-        run: uv run ruff check .
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
 
       - name: Ejecutar los tests
         run: uv run pytest -v

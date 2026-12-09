@@ -10,6 +10,7 @@ Configuración (variables de entorno o fichero .env):
 """
 
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -166,6 +167,29 @@ def consultar_salud(cliente: httpx.Client | None = None) -> Respuesta:
     degradada (por ejemplo, sin modelo). Se devuelven sus datos igualmente.
     """
     return _llamar("GET", "/health", cliente, codigos_ok=(200, 503))
+
+
+def esperar_api(
+    max_segundos: float | None = None,
+    pausa: float = 3.0,
+    cliente: httpx.Client | None = None,
+) -> Respuesta:
+    """Llama a /health hasta que la API responda o pasen `max_segundos`.
+
+    En el plan gratuito de Render, la API se duerme tras 15 minutos sin uso y
+    tarda alrededor de un minuto en despertar. Sin esta espera, la primera
+    visita al dashboard mostraría "No se puede conectar con la API".
+    `max_segundos` sale de API_ESPERA_SEGUNDOS (por defecto, 90).
+    """
+    if max_segundos is None:
+        max_segundos = float(os.getenv("API_ESPERA_SEGUNDOS", "90"))
+    limite = time.monotonic() + max_segundos
+    while True:
+        respuesta = consultar_salud(cliente) if cliente else consultar_salud()
+        no_responde = respuesta.errores == [MENSAJE_API_NO_DISPONIBLE]
+        if not no_responde or time.monotonic() + pausa > limite:
+            return respuesta
+        time.sleep(pausa)
 
 
 def predecir(moves: str, cliente: httpx.Client | None = None) -> Respuesta:

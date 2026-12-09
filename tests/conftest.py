@@ -21,6 +21,7 @@ def entorno_de_test(monkeypatch):
     monkeypatch.setenv("API_KEY", CLAVE_TEST)
     monkeypatch.setenv("LLM_PROVIDER", "mock")
     monkeypatch.setattr(chess_predictor.llm, "ESPERA_SEGUNDOS", 0)
+    monkeypatch.setenv("API_ESPERA_SEGUNDOS", "0")  # el dashboard no espera a la API
 
 
 @pytest.fixture

@@ -128,7 +128,16 @@ def mostrar_errores(respuesta: gateway.Respuesta) -> None:
 
 # --- Barra lateral: estado de la API -------------------------------------------------
 
-salud = gateway.consultar_salud()
+if st.session_state.get("api_despierta"):
+    salud = gateway.consultar_salud()
+else:
+    # Primera carga de la sesión: si la API está dormida (Render gratuito), se espera
+    # a que despierte en lugar de mostrar un error.
+    with st.spinner(
+        "Conectando con la API… En Render puede tardar hasta un minuto en despertar."
+    ):
+        salud = gateway.esperar_api()
+    st.session_state.api_despierta = salud.ok
 
 with st.sidebar:
     st.markdown("## ♟️ Chess Predictor")
